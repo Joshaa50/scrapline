@@ -1,0 +1,610 @@
+import * as THREE from 'three';
+import { BUILDINGS, GUNS, MEND, PLOT, SIZE, TOSSES, WAVES, chapterOf, isGun, isLine, isFlat, maxHp, WILD } from '../sim/data.ts';
+import type { Kind, Toss, WildKind } from '../sim/data.ts';
+import { DX, DY, Rng } from '../sim/grid.ts';
+import type { Building, Game, GameEvent, Wild } from '../sim/game.ts';
+import { ROOFS } from '../sim/crew.ts';
+import type { Survivor, Who } from '../sim/crew.ts';
+import { ROOF, buildingGeo, foliage, geo, gunGeo, headParts, makeActor, material, propGeo, scorched } from './models.ts';
+import type { Actor } from './models.ts';
+
+/** What is about to be placed: one new building, or everything that is being moved. */
+export interface BuildCursor { spots: { kind: Kind; level: number; x: number; y: number }[]; moving: Building[]; ok: boolean }
+interface Built { mesh: THREE.Group; b: Building; head?: THREE.Mesh; scale: number; look: string; /** Counts down through a bounce. */ pop: number; /** How hard it is shaking from a blow. */ jolt: number }
+const V = new THREE.Vector3(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), COL = new THREE.Color();
+const UP = new THREE.Vector3(0, 1, 0);
+/** The camera looks along the diagonal, so the grid shows as diamonds. */
+const CAMERA = new THREE.Vector3(10, 18, 10), MID = SIZE / 2;
+const MAX_BITS = 400, MAX_BARS = 600;
+/** One look per season: ground tint, a glow that whitens it, and the trees. */
+const SEASONS = [
+  { ground: 0xffffff, glow: 0x000000, tree: 0xffffff }, { ground: 0xfff0a0, glow: 0x0c0800, tree: 0xe8ff90 }, { ground: 0xffd08a, glow: 0x201000, tree: 0xffb040 },
+  { ground: 0xb8d4f0, glow: 0x6a7a8c, tree: 0xc8e4ff }, { ground: 0xd0ffb0, glow: 0x0c1c06, tree: 0xffd8ff },
+];
+
+function groundTexture(base: string, spots: string[], seed: number, size: number) {
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d')!, r = new Rng(seed);
+  g.fillStyle = base; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 700; i++) {
+    g.fillStyle = r.pick(spots); g.globalAlpha = r.range(0.05, 0.2);
+    g.beginPath(); g.ellipse(r.range(0, 1024), r.range(0, 1024), r.range(8, 70), r.range(6, 40), r.range(0, 3), 0, 7); g.fill();
+  }
+  g.globalAlpha = 0.5;
+  for (let i = 0; i < 2600; i++) { g.fillStyle = r.pick(spots); g.fillRect(r.range(0, 1024), r.range(0, 1024), r.range(1, 4), r.range(1, 4)); }
+  g.globalAlpha = 1;
+  return { c, g, px: 1024 / size };
+}
+function asGround(c: HTMLCanvasElement, size: number) {
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map: t, roughness: 1 }));
+  m.rotation.x = -Math.PI / 2; m.position.set(size / 2, 0, size / 2); m.receiveShadow = true;
+  return m;
+}
+
+export class View {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(36, 1, 1, 130);
+  private sun = new THREE.DirectionalLight(0xfff0d2, 3);
+  private sky = new THREE.HemisphereLight(0xdfe8ea, 0x6b5b42, 1.6);
+  private torch = new THREE.SpotLight(0xffe2b0, 0, 15, 0.55, 0.6, 1);
+  private fire = new THREE.PointLight(0xff9a3c, 0, 13, 1.4);
+  private flash = new THREE.PointLight(0xffd27a, 0, 7, 1.5);
+  private campRoot = new THREE.Group();
+  private ground!: THREE.MeshStandardMaterial;
+  private lawn!: THREE.MeshStandardMaterial;
+  private built = new Map<number, Built>();
+  private wild = new Map<number, { w: Wild; at: number }>();
+  private wildMesh = new Map<WildKind, THREE.InstancedMesh>();
+  private seen = -1;
+  private arrows: THREE.Mesh[] = [];
+  private game: Game | null = null;
+  private bits: THREE.InstancedMesh;
+  private bars: THREE.InstancedMesh;
+  private bit = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0, c: 0, g: 11 }));
+  private bitN = 0;
+  private lines: THREE.LineSegments;
+  private shots: { life: number; p: number[]; c: number }[] = [];
+  private crew = new Map<Who, Actor>();
+  private pads: THREE.Mesh[] = [];
+  /** A soft pool of light round everyone who is on watch, and a circle for every place to stand. */
+  private pools: THREE.Mesh[] = [];
+  private spots!: THREE.InstancedMesh;
+  private kerb: THREE.Mesh[] = [];
+  private grass!: THREE.InstancedMesh;
+  private show = 0;
+  private fall!: THREE.InstancedMesh;
+  private zombies = new Map<number, Actor>();
+  private dying: { a: Actor; t: number }[] = [];
+  private ghosts: THREE.Mesh[] = [];
+  private ghostLook = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false, vertexColors: true });
+  private ring: THREE.Mesh;
+  private grid: THREE.GridHelper;
+  private hint: THREE.Mesh;
+  /** Four thin strips around whatever is selected. */
+  private frame: THREE.Mesh[] = [];
+  /** The lantern one zombie in a wave carries, and the light it throws on the ground. */
+  private lamps: { bulb: THREE.Mesh; pool: THREE.Mesh }[] = [];
+  private booms: { m: THREE.Mesh; t: number; r: number }[] = [];
+  /** Where the camera looks, and how far out it is. */
+  focus = { x: MID, y: MID, zoom: 1.5 };
+  private look = new THREE.Vector3(MID, 0, MID);
+  private zoom = 1.5;
+  private shake = 0;
+  private dim = 0;
+  private time = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.scene.fog = new THREE.Fog(0x000000, 20, 42);
+    this.sun.castShadow = true;
+    const small = matchMedia('(pointer:coarse)').matches ? 1024 : 2048; this.sun.shadow.mapSize.set(small, small);
+    Object.assign(this.sun.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 1, far: 90 });
+    this.sun.shadow.bias = -0.0008; this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target, this.sky, this.torch, this.torch.target, this.fire, this.flash, this.campRoot);
+
+    const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = false) => {
+      const i = new THREE.InstancedMesh(g, m, n); i.count = 0; i.frustumCulled = false; i.castShadow = shadow;
+      i.setColorAt(0, COL); this.scene.add(i); return i;
+    };
+    this.bits = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), MAX_BITS);
+    this.bars = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), MAX_BARS);
+    this.bars.renderOrder = 9;
+    const disc = new THREE.CircleGeometry(0.42, 24);
+    this.spots = inst(disc, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthTest: false, depthWrite: false, fog: false }), 120); this.spots.renderOrder = 7;
+    this.grass = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 1 }), 120); this.grass.receiveShadow = true;
+    this.fall = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.7, fog: false }), 260);
+
+    this.lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, fog: false }));
+    this.lines.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(900 * 3), 3));
+    this.lines.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(900 * 3), 3));
+    this.lines.frustumCulled = false;
+    this.scene.add(this.lines);
+
+    const flat = (g: THREE.BufferGeometry, color: number, opacity: number) => {
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      m.visible = false; this.scene.add(m); return m;
+    };
+    const tri = new THREE.Shape(); for (const [x, y] of [[-1.8, 0], [0, 1.4], [0, 0.55], [2.2, 0.55], [2.2, -0.55], [0, -0.55], [0, -1.4]]) if (x < -1) tri.moveTo(x, y); else tri.lineTo(x, y);
+    // One arrow for each side a horde can come from, pointing in.
+    for (let i = 0; i < 4; i++) {
+      const a = flat(new THREE.ShapeGeometry(tri).rotateX(-Math.PI / 2), 0xff4a2e, 0.8);
+      a.position.set(MID + DX[i] * 18.2, 0.06, MID + DY[i] * 18.2); a.rotation.y = -i * Math.PI / 2; this.arrows.push(a);
+    }
+    this.ring = flat(new THREE.RingGeometry(0.985, 1, 64).rotateX(-Math.PI / 2), 0xffffff, 0.7);
+    this.hint = flat(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), 0xffb03a, 0.6);
+    for (let i = 0; i < 4; i++) this.frame.push(flat(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), 0xffffff, 0.95));
+    this.grid = new THREE.GridHelper(PLOT.to - PLOT.from, PLOT.to - PLOT.from, 0xffffff, 0xffffff);
+    this.grid.position.set(MID, 0.03, MID);
+    Object.assign(this.grid.material as THREE.Material, { transparent: true, opacity: 0.13, depthWrite: false });
+    this.scene.add(this.grid);
+    this.makeCamp();
+    this.resize();
+  }
+
+  /** Jumps straight to a chapter's look, for loading a game. */
+  settle(night: number) { const s = SEASONS[chapterOf(night) - 1]; for (const m of [this.ground, this.lawn]) { m.color.setHex(s.ground); m.emissive.setHex(s.glow); } foliage.color.setHex(s.tree); }
+
+  resize() {
+    const w = innerWidth, h = innerHeight;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Math.min(w, h) < 500 ? 2 : 1.6));
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.fov = w < h ? 50 : 36;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Where the mouse points on the ground. */
+  pick(mx: number, my: number) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(mx / innerWidth * 2 - 1, 1 - my / innerHeight * 2), this.camera);
+    ray.ray.intersectPlane(new THREE.Plane(UP, 0), V);
+    return { x: V.x, y: V.z };
+  }
+  project(x: number, h: number, y: number) {
+    V.set(x, h, y).project(this.camera);
+    return { x: (V.x + 1) / 2 * innerWidth, y: (1 - V.y) / 2 * innerHeight };
+  }
+
+  // ---------------------------------------------------------------- scenery
+
+  private prop(kind: string, x: number, y: number, turn = 0, scale = 1, root = this.campRoot) {
+    const m = new THREE.Mesh(propGeo(kind), material);
+    m.position.set(x, 0, y); m.rotation.y = turn; m.scale.setScalar(scale);
+    m.castShadow = m.receiveShadow = true;
+    root.add(m);
+    return m;
+  }
+
+  private makeCamp() {
+    const n = SIZE, pad = 16, size = n + pad * 2, r = new Rng(77);
+    const { c, g, px } = groundTexture('#79b954', ['#69a94a', '#8bc860', '#a2d26c', '#5f9f52', '#c8cf72', '#6fb070'], 5, size);
+    // Clover, long grass and bare earth, in big soft patches.
+    for (let i = 0; i < 46; i++) {
+      const x = r.range(0, 1024), y = r.range(0, 1024), s = r.range(26, 74), soft = g.createRadialGradient(x, y, 0, x, y, s), c = r.pick(['216,190,120', '86,150,84', '176,216,104', '196,168,108']);
+      soft.addColorStop(0, `rgba(${c},.62)`); soft.addColorStop(0.6, `rgba(${c},.34)`); soft.addColorStop(1, `rgba(${c},0)`);
+      g.fillStyle = soft; g.fillRect(x - s, y - s, s * 2, s * 2);
+    }
+    // Worn earth around the middle of the camp.
+    const mid = size / 2 * px, wear = g.createRadialGradient(mid, mid, 10, mid, mid, 22 * px);
+    wear.addColorStop(0, 'rgba(206,170,110,.5)'); wear.addColorStop(1, 'rgba(206,170,110,0)');
+    g.fillStyle = wear; g.fillRect(0, 0, 1024, 1024);
+    const ground = asGround(c, size);
+    ground.position.set(n / 2, 0, n / 2);
+    this.ground = ground.material as THREE.MeshStandardMaterial;
+    this.campRoot.add(ground);
+    const woods = new Map<string, THREE.Matrix4[]>(), plant = (kind: string, x: number, y: number, turn: number, s: number) => { if (!woods.has(kind)) woods.set(kind, []); woods.get(kind)!.push(new THREE.Matrix4().compose(V.set(x, 0, y), Q.setFromAxisAngle(UP, turn), S.set(s, s, s))); };
+    for (let i = 0; i < 260; i++) {
+      const side = r.int(0, 3), a = r.range(-pad, n + pad), b = r.range(1, pad);
+      const [x, y] = side === 0 ? [n + b, a] : side === 1 ? [a, n + b] : side === 2 ? [-b, a] : [a, -b];
+      plant(r.chance(0.55) ? 'tree' : r.chance(0.6) ? 'bloom' : 'bush', x, y, r.range(0, 6), r.range(0.9, 1.7));
+    }
+    // The plot: a chequered lawn with a kerb, so it is plain where you can build.
+    const w = PLOT.to - PLOT.from, k = document.createElement('canvas'); k.width = k.height = w;
+    const q = k.getContext('2d')!;
+    for (let i = 0; i < w * w; i++) { q.fillStyle = (i % w + Math.floor(i / w)) % 2 ? '#86cc52' : '#93d85e'; q.fillRect(i % w, Math.floor(i / w), 1, 1); }
+    const t = new THREE.CanvasTexture(k); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.anisotropy = 4;
+    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(w, w).rotateX(-Math.PI / 2), this.lawn = new THREE.MeshStandardMaterial({ map: t, roughness: 1 }));
+    this.lawn.transparent = true; lawn.position.set(MID, 0.015, MID); lawn.receiveShadow = true; this.campRoot.add(lawn);
+    for (let i = 0; i < 4; i++) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(DX[i] ? 0.22 : w + 0.44, 0.14, DX[i] ? w + 0.44 : 0.22), new THREE.MeshStandardMaterial({ color: 0xe0c088, roughness: 1 }));
+      e.position.set(MID + DX[i] * (w / 2 + 0.11), 0.07, MID + DY[i] * (w / 2 + 0.11)); e.receiveShadow = true; this.campRoot.add(e); this.kerb.push(e);
+    }
+    // Grass and wild flowers all over, drawn together because there are so many.
+    for (const [kind, many] of [['tuft', 420], ['daisy', 130], ['poppy', 80]] as const) {
+      const i = new THREE.InstancedMesh(propGeo(kind), foliage, many); i.receiveShadow = true;
+      for (let k = 0; k < many; k++) { const s = r.range(0.8, 1.6); i.setMatrixAt(k, M.compose(V.set(r.range(0, n), 0, r.range(0, n)), Q.setFromAxisAngle(UP, r.range(0, 6)), S.set(s, s, s))); }
+      this.campRoot.add(i);
+    }
+    // A few trees between the plot and the edge, off the ways the zombies come.
+    for (let i = 0; i < 46; i++) { const side = r.int(0, 3), a = r.chance(0.5) ? r.range(0.5, 10) : r.range(n - 10, n - 0.5), b = r.range(0.6, 5.6), [x, y] = side === 0 ? [n - b, a] : side === 1 ? [a, n - b] : side === 2 ? [b, a] : [a, b]; plant(r.chance(0.45) ? 'bloom' : r.chance(0.6) ? 'tree' : 'bush', x, y, r.range(0, 6), r.range(0.8, 1.3)); }
+    for (const [kind, list] of woods) { const i = new THREE.InstancedMesh(propGeo(kind), foliage, list.length); list.forEach((q, k) => i.setMatrixAt(k, q)); i.castShadow = i.receiveShadow = true; this.campRoot.add(i); }
+    // Wrecks in the corners, where nothing walks.
+    this.prop('truck', 4, n - 4, 0.6); this.prop('car', n - 4, 4.5, 2.2); this.prop('car', 5, 4, 0.9); this.prop('car', n - 5, n - 4, 2.6);
+    for (const [x, y] of [[2.5, 7], [8, 2.6], [n - 3, 9], [n - 8, 2.5], [2.7, n - 9], [n - 3, n - 8], [n - 9, n - 3]]) this.prop('junk', x, y, x);
+  }
+
+  /** Trees and rocks inside the plot, one batch for each kind. */
+  private syncWild(game: Game) {
+    this.wild.clear(); const n = new Map<WildKind, number>();
+    for (const w of game.wild) {
+      let i = this.wildMesh.get(w.kind);
+      if (!i) { i = new THREE.InstancedMesh(propGeo(w.kind === 'bush' ? 'berry' : w.kind), w.kind === 'stone' || w.kind === 'rock' || w.kind === 'log' ? material : foliage, 400); i.castShadow = i.receiveShadow = true; i.frustumCulled = false; this.wildMesh.set(w.kind, i); this.campRoot.add(i); }
+      const at = n.get(w.kind) ?? 0; if (at >= 400) continue;
+      n.set(w.kind, at + 1); this.wild.set(w.id, { w, at }); this.plantWild(w, at, 0);
+    }
+    for (const [kind, i] of this.wildMesh) i.count = n.get(kind) ?? 0;
+  }
+  private plantWild(w: Wild, at: number, lean: number) {
+    const s = WILD[w.kind].size, r = new Rng(w.id * 7 + 1), turn = r.range(0, 6), k = s > 1 ? 1.15 : w.kind === 'stone' ? 1 : r.range(0.85, 1.1), i = this.wildMesh.get(w.kind)!;
+    i.setMatrixAt(at, M.compose(V.set(w.x + s / 2, 0, w.y + s / 2), Q.setFromEuler(new THREE.Euler(0, turn, lean)), S.set(k, k, k))); i.instanceMatrix.needsUpdate = true;
+  }
+  /** The tree or rock under the pointer, counting how tall it looks from this angle. */
+  wildNear(x: number, y: number, far = 26): Wild | null {
+    let best: Wild | null = null;
+    for (const { w } of this.wild.values()) { const s = WILD[w.kind].size / 2, tall = w.kind === 'tree' || w.kind === 'bloom' || w.kind === 'pine', p = this.project(w.x + s, tall ? 0.9 : 0.3, w.y + s), d = Math.hypot(p.x - x, p.y - y); if (d < far) { far = d; best = w; } }
+    return best;
+  }
+
+  /** Should this wall face the other way, because its neighbours are only above and below? */
+  private along(game: Game, b: Building) {
+    const same = (x: number, y: number) => game.at(b.x + x, b.y + y)?.kind === 'wall';
+    return b.kind === 'wall' && (same(0, 1) || same(0, -1)) && !same(1, 0) && !same(-1, 0);
+  }
+
+  private syncBuildings(game: Game) {
+    if (this.seen === game.version && this.game === game) return;
+    this.syncWild(game);
+    const fresh = this.game !== game;
+    let n = 0;
+    if (fresh) { for (const o of this.built.values()) this.campRoot.remove(o.mesh); this.built.clear(); }
+    this.game = game; this.seen = game.version;
+    const live = new Set(game.buildings.map(b => b.id));
+    for (const [id, o] of this.built) if (!live.has(id)) { this.campRoot.remove(o.mesh); this.built.delete(id); }
+    for (const b of game.buildings) {
+      const down = b.hp <= 0, turn = this.along(game, b), look = `${b.x},${b.y},${b.level},${down},${turn}`, had = this.built.get(b.id);
+      if (had?.look === look && had.b === b) continue;
+      if (had) this.campRoot.remove(had.mesh);
+      const size = BUILDINGS[b.kind].size, scale = b.kind === 'core' ? 1.5 : size, mesh = new THREE.Group(), body = new THREE.Mesh(down && b.kind !== 'mine' ? propGeo('junk') : buildingGeo(b.kind, b.level), material), p = game.center(b);
+      body.castShadow = body.receiveShadow = true;
+      if (turn) body.rotation.y = Math.PI / 2;
+      mesh.add(body); mesh.position.set(p.x, 0, p.y); mesh.scale.setScalar(scale);
+      const o: Built = { mesh, b, look, scale, pop: 0, jolt: had?.jolt ?? 0 };
+      // Anything new, moved, upgraded or rebuilt gives a bounce, one after another when there are many.
+      if (!fresh && !down && had?.look.replace(/,[^,]*$/, '') !== look.replace(/,[^,]*$/, '')) o.pop = 1 + Math.min(n++ * 0.06, 1.5);
+      if (isGun(b.kind) && b.kind !== 'arc' && !down && b.level > 0) { o.head = new THREE.Mesh(geo(`head${b.kind}${b.level}`, headParts(b.kind, b.level)), material); o.head.castShadow = true; mesh.add(o.head); }
+      this.campRoot.add(mesh);
+      this.built.set(b.id, o);
+    }
+  }
+
+  // ---------------------------------------------------------------- actors
+
+  /** Survivors stand on the roofs, hop from one to the next, and hammer away at whatever they are building. */
+  private watch(game: Game, dt: number, hidden: Building[]) {
+    const used = new Map<number, number>();
+    for (const c of game.crew) {
+      if (game.away(c) && !c.go) { const a = this.crew.get(c.id); if (a) a.root.visible = false; continue; }
+      const b = game.under(c), busy = !game.dark && c.job, roof = busy ? { h: 0, at: [[0, 0]] as [number, number][] } : ROOF[b.kind] ?? { h: 0, at: [[0, 0]] as [number, number][] };
+      const n = busy ? 0 : used.get(b.id) ?? 0, [ox, oy] = roof.at[n % roof.at.length], m = game.place(c);
+      if (!busy) used.set(b.id, n + 1);
+      let a = this.crew.get(c.id);
+      if (!a) { a = makeActor(c.id); this.crew.set(c.id, a); this.scene.add(a.root); a.x = m.x + ox; a.y = m.y + oy; a.root.position.y = roof.h; }
+      a.held.geometry = gunGeo(game.classOf(c));
+      let x = m.x + ox, y = m.y + oy, h = roof.h;
+      if (c.go) {
+        const f = a.from ??= { x: a.x, y: a.y, h: a.root.position.y }, k = c.go.k;
+        x = f.x + (x - f.x) * k; y = f.y + (y - f.y) * k; h = f.h + (h - f.h) * k + Math.abs(Math.sin(k * Math.PI * Math.max(1, Math.round(c.go.time * 2)))) * 0.6;
+      } else a.from = undefined;
+      const working = busy && c.job!.how !== 'mission' && !c.go;
+      const face = c.go ? Math.atan2(y - a.y, x - a.x) : working ? Math.PI : game.dark ? c.aim : 0.8 + Math.sin(this.time * 0.35 + n * 2 + b.id) * 0.7;
+      this.pose(a, x, y, c.go && x === a.x ? c.aim : face, dt, { aim: game.dark && !c.go, work: !!working && game.running });
+      a.root.position.y = h + (c.go || game.dark ? 0 : Math.abs(Math.sin(this.time * 2 + n + b.id)) * 0.03);
+      a.root.visible = !hidden.includes(b) && !(busy && c.job!.how === 'mission' && !c.go);
+    }
+    for (const [id, a] of this.crew) if (!game.crew.some(c => c.id === id)) { this.scene.remove(a.root); this.crew.delete(id); }
+  }
+  /** Where someone's head is, to draw over it or click on it. */
+  headOf(c: Survivor) { const a = this.crew.get(c.id); return a ? this.project(a.x, a.root.position.y + 0.95, a.y) : { x: -99, y: -99 }; }
+
+  private pose(a: Actor, x: number, y: number, face: number, dt: number, o: { zombie?: boolean; wind?: number; hurt?: number; aim?: boolean; work?: boolean } = {}) {
+    const moved = Math.hypot(x - a.x, y - a.y), speed = dt > 0 ? Math.min(6, moved / dt) : 0;
+    a.x = x; a.y = y;
+    a.root.position.set(x, 0, y);
+    a.root.rotation.set(0, -face, 0);
+    a.step += Math.min(moved, 0.3) * 4.6;
+    const swing = Math.sin(a.step) * Math.min(0.8, speed * 0.3);
+    a.legL.rotation.z = swing; a.legR.rotation.z = -swing;
+    if (o.zombie) {
+      const lunge = o.wind ? 0.7 : 0;
+      a.armL.rotation.z = 1.25 + lunge + Math.sin(this.time * 2 + a.step) * 0.1;
+      a.armR.rotation.z = 1.05 + lunge + Math.cos(this.time * 2.3 + a.step) * 0.1;
+      a.root.rotation.z = lunge ? -0.15 : -0.08;
+    } else {
+      a.armL.rotation.z = o.aim ? 1.35 : -swing; a.armL.rotation.y = o.aim ? 0.5 : 0;
+      a.armR.rotation.z = o.aim ? 1.5 : o.work ? 1.1 + Math.sin(this.time * 11 + a.step) * 0.7 : swing;
+    }
+    a.mat.emissive.setHex(o.hurt ? 0xffffff : 0); a.mat.emissiveIntensity = o.hurt ? 0.55 : 0;
+  }
+
+  private burst(x: number, h: number, y: number, n: number, c: number, power = 2.5) {
+    for (let i = 0; i < n; i++) {
+      const b = this.bit[this.bitN = (this.bitN + 1) % MAX_BITS], a = Math.random() * 6.3, s = Math.random() * power;
+      Object.assign(b, { life: 0.4 + Math.random() * 0.5, x, y: h, z: y, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 1 + Math.random() * 3, s: 0.05 + Math.random() * 0.08, c, g: 11 });
+    }
+  }
+  private smoke(x: number, h: number, y: number, c: number, s: number) {
+    const b = this.bit[this.bitN = (this.bitN + 1) % MAX_BITS];
+    Object.assign(b, { life: 0.8 + Math.random() * 0.7, x, y: h, z: y, vx: 0.3 + Math.random() * 0.3, vz: -0.3 + Math.random() * 0.2, vy: 0.9 + Math.random() * 0.5, s, c, g: -0.5 });
+  }
+
+  handle(events: GameEvent[]) {
+    for (const e of events) {
+      if (e.t === 'shot') {
+        const p: number[] = [], who = e.who && this.crew.get(e.who), from = who ? who.root.position.y + 0.65 : 0;
+        if (e.look === 'arc') {
+          let px = e.x0, py = e.y0;
+          for (let i = 1; i <= 5; i++) { const k = i / 5, j = i < 5 ? 0.25 : 0; const x = e.x0 + (e.x1 - e.x0) * k + (Math.random() - 0.5) * j, y = e.y0 + (e.y1 - e.y0) * k + (Math.random() - 0.5) * j; p.push(px, (from || 2.6) - (i - 1) * 0.35, py, x, (from || 2.6) - i * 0.35, y); px = x; py = y; }
+        } else p.push(who ? who.x : e.x0, from ? from : e.look === 'heavy' ? 2.6 : e.look === 'spit' ? 0.9 : 1.3, who ? who.y : e.y0, e.x1, 0.7, e.y1);
+        if (e.look === 'fire') { const k = Math.random(); this.burst(e.x0 + (e.x1 - e.x0) * k, 0.7, e.y0 + (e.y1 - e.y0) * k, 4, Math.random() < 0.5 ? 0xff7a2a : 0xffc23a, 1.6); }
+        if (e.look === 'spit') this.burst(e.x1, 0.8, e.y1, 5, 0xb8f04a, 2);
+        this.shots.push({ life: e.look === 'gun' ? 0.07 : 0.14, p, c: e.look === 'arc' ? 0x8fd8ff : e.look === 'fire' ? 0xff7a2a : e.look === 'spit' ? 0xb8f04a : e.look === 'heavy' ? 0xffffff : 0xffe09a });
+        if (e.look === 'spit') continue;
+        this.flash.position.set(e.x0, 2, e.y0); this.flash.color.setHex(e.look === 'arc' ? 0x8fd8ff : 0xffd27a); this.flash.intensity = 14;
+      }
+      if (e.t === 'boom') {
+        const m = new THREE.Mesh(BOOM, new THREE.MeshBasicMaterial({ color: 0xffb04a, transparent: true, depthWrite: false }));
+        m.position.set(e.x, 0.3, e.y); this.scene.add(m); this.booms.push({ m, t: 0, r: e.r });
+        this.burst(e.x, 0.4, e.y, 14, 0x6b5a45, 5); this.shake = Math.max(this.shake, 0.1);
+      }
+      if (e.t === 'power') { const a = this.crew.get(e.who); this.burst(e.x, (a?.root.position.y ?? 1) + 1, e.y, 26, 0xffe45a, 4); }
+      if (e.t === 'boss') { this.shake = 0.5; this.burst(e.x, 0.4, e.y, 40, 0x6b5a45, 6); }
+      if (e.t === 'leap') this.burst(e.x, 0.2, e.y, 8, 0xa08a60, 2);
+      if (e.t === 'hit') this.burst(e.x, 0.8, e.y, 3, 0x7d2a22, 2.2);
+      if (e.t === 'die') {
+        const a = this.zombies.get(e.id);
+        if (a) { this.zombies.delete(e.id); a.mat.emissiveIntensity = 0; this.dying.push({ a, t: 0 }); }
+        if (a?.big) { this.burst(e.x, 1.5, e.y, 60, 0xffd25a, 7); this.shake = 0.6; }
+        this.burst(e.x, 0.6, e.y, 10, 0x6d2a22, 3);
+      }
+      if (e.t === 'smash') { const o = this.built.get(e.id); if (o) o.jolt = 1; this.burst(e.x, 0.6, e.y, e.dead ? 26 : 4, 0x9a744a, e.dead ? 4 : 2); if (e.dead) this.shake = 0.25; }
+      if (e.t === 'levelup') this.burst(e.x, 1, e.y, 34, 0xffd25a, 4);
+    }
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  render(game: Game, dt: number, cursor: BuildCursor | null, hint: Building | null, picked: Building[], who: Survivor | null = null, aim: { what: Toss; x: number; y: number } | null = null) {
+    this.time += dt;
+    this.syncBuildings(game);
+
+    const season = SEASONS[chapterOf(game.day) - 1], turn = 1 - Math.exp(-dt * 0.8);
+    this.show += ((cursor ? 1 : 0) - this.show) * (1 - Math.exp(-dt * 9)); this.lawn.opacity = this.show; for (const e of this.kerb) e.visible = this.show > 0.3;
+    for (const m of [this.ground, this.lawn]) { m.color.lerp(COL.setHex(season.ground), turn); m.emissive.lerp(COL.setHex(season.glow), turn); }
+    foliage.color.lerp(COL.setHex(season.tree), turn);
+
+    // Warm by day, blue by night, easing between the two.
+    this.dim += ((game.dark ? 1 : 0) - this.dim) * (1 - Math.exp(-dt * 1.6));
+    const dusk = this.dim;
+    const mix = (a: number, b: number) => COL.setHex(a).lerp(new THREE.Color(b), dusk);
+    this.sun.color.copy(mix(0xfff0d0, 0x8fb4ff)); this.sun.intensity = 2.7 - dusk * 0.9;
+    this.sky.color.copy(mix(0xe4f4ff, 0x6f94e0)); this.sky.groundColor.copy(mix(0xa8b888, 0x2f5a6a)); this.sky.intensity = 1.9 - dusk * 0.35;
+    (this.scene.fog as THREE.Fog).color.copy(mix(0xa8d49a, 0x16294a)); this.scene.background = (this.scene.fog as THREE.Fog).color;
+    this.torch.intensity = dusk * 24; this.fire.intensity = 6 + dusk * 14 + Math.sin(this.time * 9) * 1.5;
+    this.flash.intensity = Math.max(0, this.flash.intensity - dt * 160);
+
+    // The mast carries a searchlight that follows the closest zombie.
+    const mast = game.center(game.core);
+    const near = game.zombies.reduce<{ x: number; y: number; d: number } | null>((a, z) => { const d = Math.hypot(z.x - mast.x, z.y - mast.y); return !a || d < a.d ? { x: z.x, y: z.y, d } : a; }, null);
+    V.set(near ? near.x : mast.x + Math.cos(this.time * 0.4) * 12, 0, near ? near.y : mast.y + Math.sin(this.time * 0.4) * 12);
+    this.fire.position.set(mast.x, 3, mast.y); this.torch.position.set(mast.x + 0.7, 5, mast.y - 0.7); this.torch.target.position.lerp(V, 1 - Math.exp(-dt * 2.5));
+
+    this.watch(game, dt, cursor?.moving ?? []);
+    const seen = new Set<number>();
+    for (const z of game.zombies) {
+      seen.add(z.id);
+      let a = this.zombies.get(z.id);
+      if (!a) { a = makeActor(z.kind); a.big = z.kind === 'boss'; a.x = z.x; a.y = z.y; this.scene.add(a.root); this.zombies.set(z.id, a); }
+      this.pose(a, z.x, z.y, z.face, dt, { zombie: true, wind: z.wind > 0 ? 1 : 0, hurt: z.hurt });
+      const many = game.zombies.length > 24; for (const m of [a.legL, a.legR, a.armL, a.armR]) m.castShadow = !many;
+      if (z.cold && !z.hurt) { a.mat.emissive.setHex(0x4ab8ff); a.mat.emissiveIntensity = 0.6; }
+      if (z.leap) { a.root.position.y = Math.sin(z.leap.k * Math.PI) * 2.1; a.root.rotation.z = -0.5 + z.leap.k * 0.7; }
+    }
+    for (const [id, a] of this.zombies) if (!seen.has(id)) { this.scene.remove(a.root); this.zombies.delete(id); }
+    this.dying = this.dying.filter(d => {
+      d.t += dt;
+      d.a.root.rotation.z = Math.min(Math.PI / 2, d.t * 6); d.a.root.position.y = d.t < 1.4 ? 0.12 : 0.12 - (d.t - 1.4) * 0.5;
+      if (d.t > 2.4) { this.scene.remove(d.a.root); return false; }
+      return true;
+    });
+    this.booms = this.booms.filter(b => {
+      b.t += dt * 3.5; b.m.scale.setScalar(b.r * Math.sqrt(Math.min(1, b.t)));
+      (b.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.75 - b.t * 0.75);
+      if (b.t < 1) return true;
+      this.scene.remove(b.m); (b.m.material as THREE.Material).dispose(); return false;
+    });
+
+    this.drawLamps(game); this.drawBits(dt); this.drawShots(dt); this.drawBars(game);
+    for (const o of this.built.values()) {
+      const b = o.b, s = BUILDINGS[b.kind].size;
+      if (o.head) o.head.rotation.y = -b.aim;
+      o.pop = Math.max(0, o.pop - dt * 2.6); o.jolt = Math.max(0, o.jolt - dt * 4);
+      const p = Math.min(1, o.pop), hop = p < 1 ? Math.sin((1 - p) * 11) * p * 0.3 : 0, c = game.center(b);
+      o.mesh.scale.set(o.scale * (1 - hop * 0.45), o.scale * (1 + hop) * (b.doing && game.running ? 0.97 + Math.sin(this.time * 7 + b.id) * 0.03 : 1), o.scale * (1 - hop * 0.45));
+      o.mesh.position.x = c.x + Math.sin(this.time * 70) * o.jolt * 0.06;
+      if (b.hp > 0) {
+        const left = b.hp / maxHp(b.kind, b.level), look = scorched[left < 0.33 ? 2 : left < 0.66 ? 1 : 0];
+        for (const m of o.mesh.children) (m as THREE.Mesh).material = look;
+        if (left < 0.5 && !isLine(b.kind) && Math.random() < dt * 9) this.smoke(b.x + s * (0.3 + Math.random() * 0.4), 1.3, b.y + s * (0.3 + Math.random() * 0.4), left < 0.25 && Math.random() < 0.4 ? 0xff8a3a : 0x8d8780, 0.12 + Math.random() * 0.1);
+      }
+      if (b.doing && game.running && Math.random() < dt * 9) this.burst(b.x + Math.random() * s, 1, b.y + Math.random() * s, 1, 0xffd25a, 1.5);
+    }
+    for (const { w, at } of this.wild.values()) if (w.total && game.running) this.plantWild(w, at, Math.sin(this.time * 16) * 0.05);
+    if (game.dark) for (const b of game.buildings) if (b.kind === 'keg' && b.hp > 0 && Math.random() < dt * 7) this.burst(b.x + 0.46, 0.95, b.y + 0.5, 1, 0xffd25a, 1);
+    const coming = game.dark ? game.wave < WAVES.length ? game.sides[game.wave] : [] : game.sides[0];
+    this.arrows.forEach((a, i) => { a.visible = coming.includes(i); (a.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 3) * 0.25; });
+    this.drawCursor(game, cursor, hint, picked);
+    this.drawPads(game, who); this.drawWatch(game, !!who); this.drawGrass(game, cursor); this.drawWeather(game, dt);
+    for (const f of game.fires) if (Math.random() < dt * 40) { const a = Math.random() * 6.3, d = Math.sqrt(Math.random()) * f.r; this.smoke(f.x + Math.cos(a) * d, 0.2, f.y + Math.sin(a) * d, Math.random() < 0.6 ? 0xff8a2a : 0xffd23a, 0.22 + Math.random() * 0.14); }
+    if (aim) { this.ring.visible = true; this.ring.position.set(aim.x, 0.08, aim.y); this.ring.scale.setScalar(TOSSES[aim.what].r || 1.2); }
+
+    this.focus.x = Math.max(8, Math.min(SIZE - 8, this.focus.x)); this.focus.y = Math.max(8, Math.min(SIZE - 8, this.focus.y));
+    this.focus.zoom = Math.max(0.55, Math.min(2.4, this.focus.zoom));
+    const ease = dt ? 1 - Math.exp(-dt * 12) : 1;
+    this.look.lerp(V.set(this.focus.x, 0, this.focus.y), ease); this.zoom += (this.focus.zoom - this.zoom) * ease;
+    this.shake = Math.max(0, this.shake - dt);
+    this.camera.position.copy(CAMERA).multiplyScalar(this.zoom).add(this.look).add(V.set((Math.random() - 0.5) * this.shake, 0, (Math.random() - 0.5) * this.shake));
+    this.camera.lookAt(this.look.x, 0, this.look.z);
+    const fog = this.scene.fog as THREE.Fog; { const thick = game.weather === 'fog' ? 0.62 : 1; fog.near = 26 * this.zoom * thick; fog.far = 62 * this.zoom * thick; }
+    const sx = Math.round(this.look.x), sz = Math.round(this.look.z);
+    this.sun.position.set(sx - 14, 30, sz + 9); this.sun.target.position.set(sx, 0, sz);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private put(m: THREE.InstancedMesh, i: number, x: number, h: number, y: number, sx: number, sy: number, sz: number, color: number, q = Q.identity()) {
+    m.setMatrixAt(i, M.compose(V.set(x, h, y), q, S.set(sx, sy, sz)));
+    m.setColorAt(i, COL.setHex(color));
+  }
+  private done(m: THREE.InstancedMesh, n: number) { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+
+  private drawBits(dt: number) {
+    let n = 0;
+    for (const b of this.bit) {
+      if (b.life <= 0) continue;
+      b.life -= dt; b.vy -= b.g * dt; b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt;
+      if (b.g < 0) b.s += dt * 0.12;
+      if (b.y < 0.04) { b.y = 0.04; b.vx = b.vz = b.vy = 0; }
+      this.put(this.bits, n++, b.x, b.y, b.z, b.s, b.s, b.s, b.c);
+    }
+    this.done(this.bits, n);
+  }
+  private drawShots(dt: number) {
+    const pos = this.lines.geometry.attributes.position as THREE.BufferAttribute, col = this.lines.geometry.attributes.color as THREE.BufferAttribute;
+    let n = 0;
+    this.shots = this.shots.filter(s => (s.life -= dt) > 0);
+    for (const s of this.shots) for (let i = 0; i + 2 < s.p.length && n < 900; i += 3) { pos.setXYZ(n, s.p[i], s.p[i + 1], s.p[i + 2]); COL.setHex(s.c); col.setXYZ(n++, COL.r, COL.g, COL.b); }
+    pos.needsUpdate = col.needsUpdate = true;
+    this.lines.geometry.setDrawRange(0, n);
+  }
+  private drawBars(game: Game) {
+    let n = 0;
+    const bar = (x: number, h: number, y: number, w: number, k: number, c: number) => {
+      if (n + 2 > MAX_BARS) return;
+      this.put(this.bars, n++, x, h, y, w + 0.06, 0.15, 1, 0x1a1714, this.camera.quaternion);
+      // Across the screen is along the diagonal of the grid.
+      const left = w * (1 - k) / 2 * Math.SQRT1_2;
+      this.put(this.bars, n++, x - left + 0.02, h, y + left + 0.02, w * k, 0.09, 1, c, this.camera.quaternion);
+    };
+    for (const z of game.zombies) if (z.hp < z.max || z.kind === 'boss') bar(z.x, z.kind === 'boss' ? 3.6 : z.kind === 'brute' ? 2.1 : 1.6, z.y, z.kind === 'boss' ? 2.2 : 0.7, z.hp / z.max, 0xd6452f);
+    for (const b of game.buildings) {
+      if (b.hp <= 0 && !b.doing || isFlat(b.kind)) continue;
+      const max = maxHp(b.kind, b.level), c = game.center(b), w = BUILDINGS[b.kind].size * 0.8, h = isLine(b.kind) ? 1.6 : b.level < 1 ? 1.9 : b.kind === 'core' ? 3.6 : b.kind === 'farm' ? 1.7 : b.kind === 'barge' ? 2.1 : 2.9;
+      if (b.hp < max && b.hp > 0) bar(c.x, h, c.y, w, b.hp / max, b.hp < max * 0.3 ? 0xe06a3a : 0x9fbf5a);
+      if (b.doing) bar(c.x, h + 0.35, c.y, w, 1 - b.work / b.total, 0xffc23a);
+    }
+    for (const w of game.wild) if (w.total) { const s = WILD[w.kind].size; bar(w.x + s / 2, 2, w.y + s / 2, 1, 1 - w.left / w.total, 0xffc23a); }
+    this.done(this.bars, n);
+  }
+
+  private drawLamps(game: Game) {
+    const lit = game.zombies.filter(z => z.lamp && z.hp > 0);
+    while (this.lamps.length < lit.length) {
+      const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), new THREE.MeshBasicMaterial({ color: 0xffb52e, fog: false }));
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      this.scene.add(bulb, pool); this.lamps.push({ bulb, pool });
+    }
+    this.lamps.forEach(({ bulb, pool }, i) => {
+      const z = lit[i]; bulb.visible = pool.visible = !!z; if (!z) return;
+      // It turns red, and the light tightens, while everyone is aiming at it.
+      const on = game.mark?.z === z, beat = Math.sin(this.time * (on ? 12 : 4));
+      bulb.position.set(z.x, 1.75 + beat * 0.05, z.y); bulb.scale.setScalar(1 + beat * 0.12); (bulb.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff5a3a : 0xffb52e);
+      pool.position.set(z.x, 0.05, z.y); pool.scale.setScalar((on ? 0.9 : 1.3) + beat * 0.08);
+      const m = pool.material as THREE.MeshBasicMaterial; m.color.setHex(on ? 0xff4a2e : 0xffb43a); m.opacity = on ? 0.75 : 0.5;
+    });
+  }
+  /** Circles on every place to stand, and light round everyone who is up there. */
+  private drawWatch(game: Game, choosing: boolean) {
+    let n = 0, p = 0;
+    if (game.dark || choosing) for (const b of game.buildings) {
+      if (!ROOFS[b.kind] || !game.works(b)) continue;
+      const roof = ROOF[b.kind]!, c = game.center(b), on = game.on(b).length;
+      for (let i = on; i < ROOFS[b.kind]!; i++) this.put(this.spots, n++, c.x + roof.at[i][0], roof.h + 0.25, c.y + roof.at[i][1], 1, 1, 1, choosing ? 0xffd86a : 0xf6e8a8, this.camera.quaternion);
+    }
+    this.done(this.spots, n);
+    if (game.dark) for (const c of game.guard) {
+      let m = this.pools[p];
+      if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 80).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
+      p++;
+      m.visible = !c.go; m.position.set(c.x, 0.03 + p * 0.0006, c.y); m.scale.setScalar(game.reach(c));
+      (m.material as THREE.MeshBasicMaterial).opacity = this.dim * 0.15 / (game.crew.length / 2) ** 0.7;
+    }
+    for (; p < this.pools.length; p++) this.pools[p].visible = false;
+  }
+  /** Everything big stands on its own patch of worn earth. */
+  private drawGrass(game: Game, cursor: BuildCursor | null) {
+    const hidden = cursor?.moving ?? []; let n = 0;
+    // What is being placed stands on a bright tile: green where it fits, red where it does not.
+    for (const p of cursor?.spots ?? []) { if (n > 100) break; const s = BUILDINGS[p.kind].size; this.put(this.grass, n++, p.x + s / 2, 0.05, p.y + s / 2, s * 0.96, 1, s * 0.96, cursor!.ok ? 0x3aff3a : 0xff3a20); }
+    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.5 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, 0xbcae6c); }
+    this.done(this.grass, n);
+  }
+  private drawWeather(game: Game, dt: number) {
+    const w = game.weather, wet = w === 'rain' || w === 'storm', n = wet ? 260 : w === 'snow' ? 200 : 0;
+    for (let i = 0; i < n; i++) {
+      // Each drop runs its own loop through the view.
+      const a = (i * 0.618) % 1, b = (i * 0.381 + i * i * 0.013) % 1, k = (this.time * (wet ? 1.9 : 0.16) * (0.8 + a * 0.4) + b) % 1, r = 17 * this.zoom;
+      this.put(this.fall, i, this.look.x + (a - 0.5) * 2 * r + (wet ? 0 : Math.sin(this.time + i) * 0.5), (1 - k) * 13, this.look.z + (b - 0.5) * 2 * r, wet ? 0.025 : 0.1, wet ? 0.7 : 0.1, wet ? 0.025 : 0.1, wet ? 0xbfe0ff : 0xffffff);
+    }
+    this.done(this.fall, n);
+    if (w === 'storm' && Math.random() < dt * 0.12) { this.flash.position.set(this.look.x, 9, this.look.z); this.flash.color.setHex(0xdfe8ff); this.flash.intensity = 60; }
+  }
+
+  /** With a survivor selected: their reach, and every roof they could go to. */
+  private drawPads(game: Game, who: Survivor | null) {
+    const roofs = who ? game.buildings.filter(b => b.id !== who.post && game.hasRoom(b)) : [];
+    while (this.pads.length < roofs.length) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd86a, transparent: true, depthWrite: false })); this.scene.add(m); this.pads.push(m); }
+    this.pads.forEach((m, i) => {
+      const b = roofs[i]; m.visible = !!b; if (!b) return;
+      const c = game.center(b); m.position.set(c.x, 0.05, c.y); m.scale.setScalar(BUILDINGS[b.kind].size + 0.7); (m.material as THREE.MeshBasicMaterial).opacity = 0.55 + Math.sin(this.time * 5) * 0.2;
+    });
+    if (who) { this.ring.visible = true; this.ring.position.set(who.x, 0.06, who.y); this.ring.scale.setScalar(game.reach(who)); }
+  }
+  private drawCursor(game: Game, c: BuildCursor | null, hint: Building | null, picked: Building[]) {
+    this.grid.visible = !!c;
+    this.ring.visible = false; for (const g of this.ghosts) g.visible = false;
+    for (const o of this.built.values()) o.mesh.visible = !c?.moving.includes(o.b);
+    this.hint.visible = !!hint;
+    if (hint) { const p = game.center(hint); this.hint.position.set(p.x, 0.05, p.y); this.hint.scale.setScalar(BUILDINGS[hint.kind].size + 0.6); (this.hint.material as THREE.MeshBasicMaterial).opacity = 0.45 + Math.sin(this.time * 5) * 0.3; }
+    const ring = (kind: Kind, x: number, y: number) => {
+      if (!isGun(kind) && kind !== 'mender') return;
+      this.ring.visible = true; this.ring.position.set(x, 0.06, y); this.ring.scale.setScalar(isGun(kind) ? GUNS[kind].range : MEND.range);
+    };
+    const show = !!picked.length && !c;
+    if (show) {
+      const wide = 0.09, out = 0.06 + Math.sin(this.time * 5) * 0.03, end = (b: Building) => BUILDINGS[b.kind].size;
+      const x0 = Math.min(...picked.map(b => b.x)) - out, y0 = Math.min(...picked.map(b => b.y)) - out, x1 = Math.max(...picked.map(b => b.x + end(b))) + out, y1 = Math.max(...picked.map(b => b.y + end(b))) + out;
+      this.frame.forEach((f, i) => { f.position.set(i === 0 ? x0 : i === 1 ? x1 : (x0 + x1) / 2, 0.07, i === 2 ? y0 : i === 3 ? y1 : (y0 + y1) / 2); f.scale.set(i < 2 ? wide : x1 - x0 + wide, 1, i < 2 ? y1 - y0 + wide : wide); });
+      if (picked.length === 1) { const p = game.center(picked[0]); ring(picked[0].kind, p.x, p.y); }
+    }
+    for (const f of this.frame) f.visible = show;
+    // A selected length of wall glows, because the wall itself hides most of its outline.
+    const spots = c?.spots ?? (picked.length > 1 ? picked : []);
+    this.ghostLook.color.setHex(!c ? 0xfff2b8 : c.ok ? 0xe8ffd0 : 0xff7a5c); this.ghostLook.opacity = c ? 0.88 : 0.4 + Math.sin(this.time * 5) * 0.12;
+    const flat = spots.length > 1 && spots.every(p => p.x === spots[0].x);
+    spots.forEach((p, i) => {
+      let g = this.ghosts[i];
+      if (!g) { g = this.ghosts[i] = new THREE.Mesh(undefined, this.ghostLook); this.scene.add(g); }
+      const s = BUILDINGS[p.kind].size;
+      g.visible = true; g.geometry = buildingGeo(p.kind, p.level); g.rotation.y = flat ? Math.PI / 2 : 0;
+      g.position.set(p.x + s / 2, 0.02, p.y + s / 2); g.scale.setScalar(p.kind === 'core' ? 1.5 : c ? s : s * 1.05);
+    });
+    if (!c) return;
+    const p = c.spots[0], s = BUILDINGS[p.kind].size;
+    ring(p.kind, p.x + s / 2, p.y + s / 2);
+  }
+}
+const BOOM = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);

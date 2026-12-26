@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scrapline</title>
+<meta name="claude:search" content="Scrapline is a cartoon zombie base builder played in the browser. By day, survivors with names, skills and weapons build your base, clear the woods and go on missions for supplies. By night they hold the rooftops against three waves of zombies. 50 days, five seasons, checkpoints and five bosses. Base defence and strategy.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10262a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Scrapline">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="shade"></div>
+<div id="hud" hidden>
+  <div id="stash"></div>
+  <div id="top"></div>
+  <div id="corner"></div>
+  <div id="goal" hidden></div>
+  <div id="gains"></div>
+  <div id="banner"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="tip" hidden></div>
+  <div id="bl"></div>
+  <div id="br"></div>
+  <footer>
+    <div id="panel" hidden></div>
+    <div id="crew"></div>
+  </footer>
+</div>
+<div id="modal" hidden></div>
+<div id="held" hidden></div>
+<div id="turn"><div><h2>Turn your phone sideways</h2><p>The base needs the room.</p><button id="sideways">Play like this anyway</button></div></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
