@@ -5,7 +5,7 @@ import { DX, DY, Rng } from '../sim/grid.ts';
 import type { Building, Game, GameEvent, Wild } from '../sim/game.ts';
 import { ROOFS } from '../sim/crew.ts';
 import type { Survivor, Who } from '../sim/crew.ts';
-import { ROOF, buildingGeo, foliage, geo, gunGeo, headParts, makeActor, material, night, propGeo, scorched } from './models.ts';
+import { ROOF, buildingGeo, fit, foliage, geo, gunGeo, headParts, makeActor, material, night, propGeo, scorched } from './models.ts';
 import type { Actor } from './models.ts';
 
 /** What is about to be placed: one new building, or everything that is being moved. */
@@ -151,7 +151,7 @@ export class View {
     this.bars.renderOrder = 9;
     const disc = new THREE.RingGeometry(0.27, 0.38, 28);
     this.spots = inst(disc, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthTest: false, depthWrite: false, fog: false }), 120); this.spots.renderOrder = 7;
-    this.grass = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 1, map: patchTexture(), transparent: true, depthWrite: false }), 120); this.grass.receiveShadow = true;
+    this.grass = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 1, map: patchTexture(), transparent: true, depthWrite: false }), 240); this.grass.receiveShadow = true;
     this.fall = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.7, fog: false }), 260);
 
     const flat = (g: THREE.BufferGeometry, color: number, opacity: number) => {
@@ -291,11 +291,12 @@ export class View {
       const size = BUILDINGS[b.kind].size, scale = b.kind === 'core' ? 1.5 : size, mesh = new THREE.Group(), body = new THREE.Mesh(down && b.kind !== 'mine' ? propGeo('junk') : buildingGeo(b.kind, b.level), material), p = game.center(b);
       body.castShadow = body.receiveShadow = true;
       if (turn) body.rotation.y = Math.PI / 2;
+      const [wide, tall] = fit(b.kind); body.scale.set(wide, tall, wide);
       mesh.add(body); mesh.position.set(p.x, 0, p.y); mesh.scale.setScalar(scale);
       const o: Built = { mesh, b, look, scale, pop: 0, jolt: had?.jolt ?? 0 };
       // Anything new, moved, upgraded or rebuilt gives a bounce, one after another when there are many.
       if (!fresh && !down && had?.look.replace(/,[^,]*$/, '') !== look.replace(/,[^,]*$/, '')) o.pop = 1 + Math.min(n++ * 0.06, 1.5);
-      if (isGun(b.kind) && b.kind !== 'arc' && !down && b.level > 0) { o.head = new THREE.Mesh(geo(`head${b.kind}${b.level}`, headParts(b.kind, b.level)), material); o.head.castShadow = true; mesh.add(o.head); }
+      if (isGun(b.kind) && b.kind !== 'arc' && !down && b.level > 0) { o.head = new THREE.Mesh(geo(`head${b.kind}${b.level}`, headParts(b.kind, b.level)), material); o.head.castShadow = true; o.head.scale.set(wide, tall, wide); mesh.add(o.head); }
       this.campRoot.add(mesh);
       this.built.set(b.id, o);
     }
@@ -413,7 +414,7 @@ export class View {
     const dusk = this.dim; this.red += ((game.dark && game.omen === 'moon' ? 1 : 0) - this.red) * (1 - Math.exp(-dt * 1.6));
     const mix = (a: number, b: number) => COL.setHex(a).lerp(new THREE.Color(b), dusk);
     this.sun.color.copy(mix(0xffeccc, 0xa4bcff)); this.sun.intensity = 3.1 - dusk * 1.5; night.value = dusk;
-    this.sky.color.copy(mix(0xdcecff, 0x8098f0)); this.sky.groundColor.copy(mix(0xb0a8a0, 0x3a4a8a)); this.sky.intensity = 1.75 + dusk * 0.15;
+    this.sky.color.copy(mix(0xdcecff, 0x8098f0)); this.sky.groundColor.copy(mix(0xb0a8a0, 0x3a4a8a)); this.sky.intensity = 1.75 + dusk * 0.6;
     (this.scene.fog as THREE.Fog).color.copy(mix(0xa8d49a, 0x16294a)); this.scene.background = (this.scene.fog as THREE.Fog).color;
     // A red moon colours everything.
     if (this.red > 0.01) { const r = this.red * 0.6; this.sun.color.lerp(COL.setHex(0xff5a9a), r); this.sky.color.lerp(COL.setHex(0xc050c8), r); this.sky.groundColor.lerp(COL.setHex(0x5a2a6a), r); (this.scene.fog as THREE.Fog).color.lerp(COL.setHex(0x4a1626), r); }
@@ -594,7 +595,9 @@ export class View {
     const hidden = cursor?.moving ?? []; let n = 0;
     // What is being placed stands on a bright tile: green where it fits, red where it does not.
     for (const p of cursor?.spots ?? []) { if (n > 100) break; const s = BUILDINGS[p.kind].size; this.put(this.grass, n++, p.x + s / 2, 0.05, p.y + s / 2, s * 0.96, 1, s * 0.96, cursor!.ok ? 0x3aff3a : 0xff3a20); }
-    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.5 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, 0xd8bc88); }
+    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.6 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, game.dark ? 0xfff4d0 : 0xe6c890); }
+    // A dark edge close in round each one, over everybody's paths.
+    for (const b of game.buildings) { if (isFlat(b.kind) || isLine(b.kind) || BUILDINGS[b.kind].size < 2 || hidden.includes(b) || n > 236) continue; const c = game.center(b), s = BUILDINGS[b.kind].size * fit(b.kind)[0] * 1.2 + 0.12; this.put(this.grass, n++, c.x, 0.035, c.y, s, 1, s, 0x6e4c30); }
     this.done(this.grass, n);
   }
   private drawWeather(game: Game, dt: number) {

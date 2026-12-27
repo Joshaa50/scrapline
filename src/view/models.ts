@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { ZKINDS } from '../sim/data.ts';
+import { BUILDINGS, ZKINDS } from '../sim/data.ts';
 import type { Kind, ZKind } from '../sim/data.ts';
 import { CLASSES, MODELS, PEOPLE, WHO } from '../sim/crew.ts';
 import type { Class, Who } from '../sim/crew.ts';
@@ -139,7 +139,7 @@ const BUILDING_PARTS: Record<Exclude<Kind, 'core'>, Part[]> = {
     ...door('e', 0.4, 0.06, 0.15, 0.2, 0.32, RED), ['box', 0.47, 0.04, 0.15, 0.14, 0.05, 0.28, SLAB], ['box', 0.48, 0.41, 0.15, 0.18, 0.03, 0.34, RED, 0, -0.25], ...win('e', 0.4, 0.2, -0.2), ...win('s', 0.4, 0.2, 0.19), ...win('s', 0.4, 0.2, -0.19), ['box', 0.19, 0.11, 0.45, 0.26, 0.05, 0.07, PLANK], ...[0.1, 0.19, 0.28].map((x, i): Part => ['ball', x, 0.14, 0.45, 0.08, 0.08, 0.08, [0xff7ab0, YELLOW, 0xff6a4a][i]]), ['box', -0.32, 0.58, -0.32, 0.17, 0.24, 0.17, 0xc4583e], ['box', -0.32, 0.8, -0.32, 0.21, 0.05, 0.21, SLAB]],
   tower: [...posts(0.42, 0.13, 0.05, SLAB), ...posts(0.37, 0.12, 1.1, PLANK), ['box', 0, 0.44, 0, 0.8, 0.07, 0.8, WOOD], ...[0.375, -0.375].flatMap((z): Part[] => [['box', 0, 0.5, z, 0.06, 0.72, 0.045, 0xb87a44, 0, 0.9], ['box', 0, 0.5, z, 0.06, 0.72, 0.045, 0xb87a44, 0, -0.9]]), ['box', 0, 1.04, 0, 1, 0.05, 1, PLANK], ...[-0.4, -0.2, 0, 0.2, 0.4].map((z, i): Part => ['box', 0, 1.08, z, 0.98, 0.1, 0.19, i % 2 ? 0xd9a066 : WOOD]),
     ...posts(0.45, 0.08, 0.24, PLANK, 1.16), ...[0.46, -0.46].flatMap((a): Part[] => [['box', a, 1.24, 0, 0.045, 0.07, 0.86, 0xe0aa70], ['box', 0, 1.24, a, 0.86, 0.07, 0.045, 0xe0aa70]]), ['box', 0.44, 0, 0.13, 0.05, 1.1, 0.05, CREAM], ['box', 0.44, 0, -0.13, 0.05, 1.1, 0.05, CREAM], ...[0.16, 0.34, 0.52, 0.7, 0.88].map((y): Part => ['cyl', 0.45, y, 0, 0.05, 0.05, 0.26, 0xe8b87c]), ...crate(-0.12, 0.51, 0.1, 0.24, WOOD, 0.4), sack(0.14, 0.51, -0.16, 0.5)],
-  store: [['box', 0, 0, 0, 0.98, 0.1, 0.98, SLAB], ['box', 0, 0.1, 0, 0.82, 0.48, 0.82, TEAL], ...[-0.3, -0.18, -0.06, 0.06, 0.18, 0.3].flatMap((a): Part[] => [['box', a, 0.1, 0.41, 0.03, 0.48, 0.03, 0x268a82], ['box', 0.41, 0.1, a, 0.03, 0.48, 0.03, 0x268a82]]), ...posts(0.4, 0.09, 0.5, 0x1f706c, 0.1), ['box', 0, 0.58, 0, 0.94, 0.07, 0.94, 0x1f706c], ['box', 0, 0.63, 0, 0.8, 0.04, 0.8, 0x3cc0b2], ['box', 0.42, 0.1, 0, 0.06, 0.4, 0.44, CREAM], ...[0.12, 0.2, 0.28, 0.36].map((y): Part => ['box', 0.44, y, 0, 0.05, 0.07, 0.38, 0x8fa3b8]), ...crate(0.06, 0.66, 0.06, 0.28, YELLOW, 0.3), ...crate(-0.22, 0.66, -0.16, 0.2, WOOD, -0.3), ...crate(0.22, 0.1, 0.47, 0.2, WOOD, 0.2), ['caps', -0.12, 0.1, 0.49, 0.18, 0.24, 0.16, 0xe0c48e]],
+  store: [['box', 0, 0, 0, 0.98, 0.1, 0.98, SLAB], ['box', 0, 0.1, 0, 0.82, 0.48, 0.82, 0x35b88c], ...[-0.3, -0.18, -0.06, 0.06, 0.18, 0.3].flatMap((a): Part[] => [['box', a, 0.1, 0.41, 0.03, 0.48, 0.03, 0x279470], ['box', 0.41, 0.1, a, 0.03, 0.48, 0.03, 0x279470]]), ...posts(0.4, 0.09, 0.5, 0x1f7a62, 0.1), ['box', 0, 0.58, 0, 0.94, 0.07, 0.94, 0x1f7a62], ['box', 0, 0.63, 0, 0.8, 0.04, 0.8, 0x5cd6a4], ['box', 0.42, 0.1, 0, 0.06, 0.4, 0.44, CREAM], ...[0.12, 0.2, 0.28, 0.36].map((y): Part => ['box', 0.44, y, 0, 0.05, 0.07, 0.38, 0x8fa3b8]), ...crate(0.06, 0.66, 0.06, 0.28, YELLOW, 0.3), ...crate(-0.22, 0.66, -0.16, 0.2, WOOD, -0.3), ...crate(0.22, 0.1, 0.47, 0.2, WOOD, 0.2), ['caps', -0.12, 0.1, 0.49, 0.18, 0.24, 0.16, 0xe0c48e]],
   mender: [...footing(0x4a9a6a, 0.2), ['taper', 0, 0.18, 0, 0.32, 0.6, 0.32, CREAM], ['cyl', 0, 0.5, 0, 0.36, 0.06, 0.36, RED], ['cyl', 0, 0.76, 0, 0.12, 0.24, 0.12, STEEL], ['soft', 0, 0.96, 0, 0.66, 0.22, 0.22, 0x7fe04a, 0.785], ['soft', 0, 0.96, 0, 0.22, 0.22, 0.66, 0x7fe04a, 0.785], ['ball', 0, 1.12, 0, 0.24, 0.24, 0.24, 0xfffbe0], ...ringOf(4, 0.32, (x, z): Part => ['cyl', x, 0.16, z, 0.08, 0.2, 0.08, 0x8fe06a])],
   spikes: [['box', 0, 0, 0, 0.96, 0.07, 0.96, PLANK], ...[-0.32, 0, 0.32].map((z): Part => ['box', 0, 0.05, z, 0.98, 0.05, 0.2, WOOD]), ...[-0.3, 0, 0.3].flatMap((x, i): Part[] => [-0.32, 0, 0.32].flatMap((z, j): Part[] => [['cone', x + (j % 2 ? 0.06 : 0), 0.08, z, 0.15, 0.4, 0.15, STEEL, 0, (i - 1) * -0.12], ['ring', x + (j % 2 ? 0.06 : 0), 0.08, z, 0.17, 0.05, 0.17, DARK]]))],
   sniper: [...posts(0.33, 0.11, 1.3, WOOD), ['box', 0, 0.58, 0, 0.72, 0.07, 0.72, PLANK], ...[0.34, -0.34].flatMap((z): Part[] => [['box', 0, 0.64, z, 0.05, 0.76, 0.04, 0xb87a44, 0, 0.75], ['box', 0, 0.02, z, 0.05, 0.7, 0.04, 0xb87a44, 0, -0.75]]), ...[-0.36, -0.12, 0.12, 0.36].map((z, i): Part => ['box', 0, 1.29, z, 0.96, 0.1, 0.23, i % 2 ? 0xd9a066 : 0xe8b87c]), ...ringOf(6, 0.38, (x, z, _i, a): Part => sack(x, 1.38, z, a + 1.57, 0.9)), ['box', 0.37, 0, 0, 0.05, 1.3, 0.05, CREAM, 0, 0.03]],
@@ -149,7 +149,7 @@ const BUILDING_PARTS: Record<Exclude<Kind, 'core'>, Part[]> = {
   bunk: [['box', 0, 0, 0, 0.98, 0.07, 0.98, SLAB], ['box', 0, 0.05, 0, 0.74, 0.4, 0.92, 0xcf7048], ...boards(0.755, 0.935, 0.12, 0.42, 0xb4583a, 0.08), ['gable', 0, 0.43, 0, 0.98, 0.4, 1, 0x7a3a50], ...[-0.36, -0.12, 0.12, 0.36].map((z): Part => ['gable', 0, 0.445, z, 0.995, 0.41, 0.06, 0x964a60]), ['box', 0, 0.8, 0, 0.09, 0.06, 1, CREAM],
     ...win('e', 0.375, 0.18, 0.3, 0.17, 0.16), ...win('e', 0.375, 0.18, -0.3, 0.17, 0.16), ...win('e', 0.375, 0.18, 0, 0.17, 0.16), ...door('s', 0.465, 0.05, 0, 0.2, 0.33, 0x3d6a8f), ['ball', 0, 0.52, 0.5, 0.14, 0.14, 0.05, GLOW], ['cyl', 0.22, 0.6, -0.3, 0.1, 0.34, 0.1, STEEL], ['cone', 0.22, 0.92, -0.3, 0.17, 0.08, 0.17, DARK], ['soft', 0.45, 0.07, 0.15, 0.1, 0.09, 0.4, BLUE], ['soft', 0.45, 0.13, 0.02, 0.1, 0.07, 0.12, 0xffffff]],
   bunker: [['cyl', 0, 0, 0, 1, 0.1, 1, SLAB], ['cyl', 0, 0.08, 0, 0.92, 0.5, 0.92, 0xb8b2a6], ['cyl', 0, 0.36, 0, 0.94, 0.1, 0.94, 0x2c3240], ...ringOf(8, 0.45, (x, z, _i, a): Part => ['box', x, 0.1, z, 0.07, 0.38, 0.1, 0xa09a90, a]), ['cyl', 0, 0.56, 0, 0.99, 0.09, 0.99, 0x9a948a], ['cyl', 0, 0.63, 0, 0.8, 0.03, 0.8, 0xc8c0b0], ...ringOf(11, 0.42, (x, z, _i, a): Part => sack(x, 0.62, z, a + 1.57, 0.95)), ...ringOf(6, 0.42, (x, z, _i, a): Part => sack(x, 0.72, z, a + 1.7, 0.8))],
-  press: [['box', 0, 0, 0, 0.96, 0.07, 0.96, SLAB], ...[-0.34, 0.34].flatMap((x): Part[] => [-0.18, 0.18].map((z): Part => ['box', x, 0.06, z, 0.1, 0.34, 0.1, PLANK])), ['box', 0, 0.16, 0, 0.72, 0.05, 0.4, PLANK], ['box', 0, 0.38, 0, 0.92, 0.09, 0.6, WOOD], ['box', 0, 0.44, 0, 0.94, 0.03, 0.62, 0xe0aa70],
+  press: [['box', 0, 0, 0, 0.96, 0.07, 0.96, SLAB], ...[-0.34, 0.34].flatMap((x): Part[] => [-0.18, 0.18].map((z): Part => ['box', x, 0.06, z, 0.1, 0.34, 0.1, PLANK])), ['box', 0, 0.16, 0, 0.72, 0.05, 0.4, PLANK], ['box', 0, 0.38, 0, 0.92, 0.09, 0.6, WOOD], ['box', 0, 0.44, 0, 0.94, 0.03, 0.62, 0x9070c8], ['box', 0, 0.32, 0.315, 0.94, 0.14, 0.02, 0x7452ac], ['box', 0.475, 0.32, 0, 0.02, 0.14, 0.64, 0x7452ac],
     ['box', -0.24, 0.47, -0.02, 0.26, 0.08, 0.26, DARK], ['cyl', -0.24, 0.54, 0, 0.16, 0.36, 0.16, STEEL], ['soft', -0.24, 0.84, 0, 0.34, 0.16, 0.28, RED], ['cyl', -0.06, 0.86, 0.1, 0.05, 0.3, 0.05, STEEL, 0, -0.9], ['ball', 0.09, 0.98, 0.1, 0.11, 0.11, 0.11, YELLOW], ...[0.08, 0.2, 0.32].flatMap((x): Part[] => [['cyl', x, 0.47, 0.14, 0.09, 0.18, 0.09, YELLOW], ['cone', x, 0.65, 0.14, 0.09, 0.12, 0.09, 0xe07a3a]]), ['box', 0.2, 0.47, -0.14, 0.3, 0.13, 0.18, 0x6a8a4c], ['box', 0.2, 0.59, -0.14, 0.31, 0.03, 0.19, 0x4f6a38], ...crate(0.24, 0.07, 0.38, 0.24, 0x6a8a4c), ...crate(-0.2, 0.07, 0.38, 0.24, 0x6a8a4c, 0.2)],
   radio: [['box', 0, 0, 0, 0.96, 0.08, 0.96, SLAB], ['box', -0.06, 0.07, 0, 0.64, 0.38, 0.7, 0xde7a50], ...boards(0.655, 0.715, 0.14, 0.42, 0xc05f3c, 0.08, -0.06), ['box', -0.06, 0.44, 0, 0.76, 0.07, 0.82, 0x9a3f30], ['box', -0.06, 0.5, 0, 0.62, 0.02, 0.68, 0xb85240], ...door('e', 0.265, 0.07, 0.12, 0.18, 0.28, 0x4a7a5c), ...win('s', 0.355, 0.2, -0.06, 0.26, 0.15), ['cyl', 0.05, 0.5, 0, 0.09, 0.3, 0.09, STEEL], ['ball', 0.09, 0.62, 0, 0.18, 0.62, 0.62, 0xf4f8fc, 0, 0.45], ['ball', 0.16, 0.66, 0, 0.12, 0.5, 0.5, 0xc4d4e4, 0, 0.45], ['cyl', 0.25, 0.94, 0, 0.03, 0.26, 0.03, DARK, 0, -1.1], ['ball', 0.35, 0.99, 0, 0.09, 0.09, 0.09, 0xff4a3a],
     ['cyl', -0.28, 0.5, -0.26, 0.05, 0.95, 0.05, STEEL], ...[0.8, 1.0, 1.2].map((y, i): Part => ['box', -0.28, y, -0.26, 0.03, 0.03, 0.34 - i * 0.08, STEEL]), ['ball', -0.28, 1.42, -0.26, 0.1, 0.1, 0.1, 0xff4a3a], ['box', 0.38, 0.08, -0.26, 0.18, 0.26, 0.26, 0x6a8a4c], ['box', 0.475, 0.16, -0.26, 0.02, 0.1, 0.16, DARK]],
@@ -211,8 +211,8 @@ export function buildingParts(kind: Kind, level: number): Part[] {
   if (kind === 'trench') return [...parts, ['box', 0, 0, 0, 1, 0.06, 0.1, c]];
   if (kind === 'bunker') return [...parts, ['cyl', 0, 0.2, 0, 0.94, 0.08, 0.94, c]];
   if (kind === 'spikes' || kind === 'store') { for (const z of [-0.45, 0.45]) parts.push(['box', 0, 0, z, 0.98, 0.1, 0.08, c]); return parts; }
-  const h = 0.2 + Math.min(level, 6) * 0.05;
-  for (const x of [-0.45, 0.45]) for (const z of [-0.45, 0.45]) parts.push(['box', x, 0, z, 0.1, h, 0.1, c], ['ball', x, h - 0.02, z, 0.13, 0.12, 0.13, CREAM]);
+  const h = 0.12 + Math.min(level, 6) * 0.015;
+  for (const x of [-0.45, 0.45]) for (const z of [-0.45, 0.45]) parts.push(['box', x, 0, z, 0.11, h, 0.11, c]);
   parts.push(['box', 0, 0, 0.47, 0.86, 0.1, 0.05, c], ['box', 0.47, 0, 0, 0.05, 0.1, 0.86, c]);
   return parts;
 }
@@ -275,7 +275,10 @@ export function geo(key: string, parts: Part[], line = 0.02) {
   if (!g) cache.set(key, g = build(parts, line));
   return g;
 }
-export const buildingGeo = (k: Kind, level = 1) => geo(`b:${k}${level}`, buildingParts(k, level));
+/** Big buildings fill a bit less than their tiles, so there is always a path between two that touch: how wide, and how tall. */
+export const fit = (k: Kind) => BUILDINGS[k].size === 1 ? [1, 1] : k === 'core' ? [0.92, 1] : [0.8, 0.94];
+/** A heavier outline than anything else has, so each one reads as its own shape. */
+export const buildingGeo = (k: Kind, level = 1) => geo(`b:${k}${level}`, buildingParts(k, level), BUILDINGS[k].size > 1 ? 0.03 : 0.02);
 /** Little plants go without ink, which would swallow them. */
 export const propGeo = (k: string) => geo('p:' + k, PROP_PARTS[k], ['tuft', 'daisy', 'poppy', 'bell'].includes(k) ? 0 : 0.02);
 
@@ -414,6 +417,7 @@ export const ROOF: Partial<Record<Kind, { h: number; at: [number, number][] }>> 
   core: { h: 1.5, at: [[0.92, 0.92], [0.92, -0.92], [-0.92, 0.92], [-0.92, -0.92]] },
   tower: { h: 2.36, at: [[0, 0]] }, shelter: { h: 1.2, at: [[0.5, 0.45], [-0.45, 0.5]] }, bunker: { h: 1.36, at: [[0.5, 0.4], [0.1, -0.6], [-0.6, 0.3]] }, barge: { h: 1.23, at: [[0.35, 0.25], [-0.3, 0.3], [-0.95, 0.25], [0.95, -0.2]] },
 };
+for (const k in ROOF) { const o = ROOF[k as Kind]!, [w, t] = fit(k as Kind); o.h *= t; o.at = o.at.map(([x, y]) => [x * w, y * w]); }
 
 export interface Pictures { faces: Record<Who, string>; whole: Record<Who, string>; guns: Record<Class, string>; foes: Record<ZKind, string>; icons: Record<string, string>; building: (k: Kind, level: number) => string }
 /** Little pictures for the menus, each drawn once: everyone's face, everyone from head to toe, the weapons, the supplies and the buildings. */
