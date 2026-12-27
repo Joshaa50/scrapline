@@ -52,7 +52,8 @@ export const scrapValue = (w: Weapon) => { let n = 4 + 4 * MODELS[w.model].rarit
 
 // ---------------------------------------------------------------- powers
 
-export type Power = 'parcel' | 'mend' | 'stomp' | 'bullseye' | 'chill' | 'encore' | 'spark' | 'flambe' | 'finale' | 'swarm';
+export type Power = 'parcel' | 'mend' | 'stomp' | 'bullseye' | 'chill' | 'encore' | 'spark' | 'flambe' | 'finale' | 'swarm'
+  | 'express' | 'hush' | 'bricks' | 'patch' | 'binday' | 'rounds' | 'brace' | 'beam' | 'overwind' | 'strafe' | 'oven' | 'net' | 'vanish' | 'shine';
 export const POWERS: Record<Power, { name: string; hint: string; wait: number }> = {
   parcel: { name: 'Special delivery', hint: 'Throws an exploding parcel at the biggest crowd.', wait: 22 },
   mend: { name: 'Quick fix', hint: 'Repairs a quarter of every building and fence still standing.', wait: 30 },
@@ -64,8 +65,22 @@ export const POWERS: Record<Power, { name: string; hint: string; wait: number }>
   flambe: { name: 'Flambé', hint: 'Sets a large crowd on fire.', wait: 24 },
   finale: { name: 'Grand finale', hint: 'Five fireworks, all over the horde.', wait: 30 },
   swarm: { name: 'Release the bees', hint: 'Stings every zombie on the map.', wait: 30 },
+  express: { name: 'Right on time', hint: "Fills everybody else's power by a third.", wait: 34 },
+  hush: { name: 'Quiet, please', hint: 'Every zombie stands still for 3 seconds. Bosses only stop for one.', wait: 34 },
+  bricks: { name: 'Fresh bricks', hint: 'Puts back up to ten broken pieces of fence, and mends the rest.', wait: 28 },
+  patch: { name: 'Night shift', hint: 'Fully repairs whichever building is worst off. The main house gets back a third.', wait: 28 },
+  binday: { name: 'Bin day', hint: 'A terrible smell. Every zombie takes a third more damage for 8 seconds.', wait: 30 },
+  rounds: { name: 'Three drops', hint: 'Explosives for the three zombies closest to the main house.', wait: 22 },
+  brace: { name: 'Load bearing', hint: 'Every building and fence takes half damage for 8 seconds.', wait: 30 },
+  beam: { name: 'Full beam', hint: 'Burns every zombie in one long line.', wait: 24 },
+  overwind: { name: 'Overwound', hint: 'Turrets fire three times as fast for 8 seconds, and used mines and snares are set again.', wait: 30 },
+  strafe: { name: 'Low pass', hint: 'Flies over and drops eight bombs in a line across the horde.', wait: 30 },
+  oven: { name: 'Out of the oven', hint: 'Leaves burning ground under the biggest crowd for 6 seconds.', wait: 24 },
+  net: { name: 'Big catch', hint: 'Nets the biggest crowd. They are stuck for 5 seconds.', wait: 26 },
+  vanish: { name: 'Now you see them', hint: 'The five zombies closest to the main house go back to where they came from.', wait: 28 },
+  shine: { name: 'Finders keepers', hint: 'For 10 seconds every zombie beaten drops gold.', wait: 32 },
 };
-export const ENCORE = 6, CHILL = 6;
+export const ENCORE = 6, CHILL = 6, HUSH = 3, NET = 5, SMELL = { time: 8, more: 1.33 }, BRACE = { time: 8, takes: 0.5 }, WOUND = { time: 8, fast: 3 }, SHINE = 10;
 /** Everyone learns to use their power at this level. */
 export const POWER_LEVEL = 3;
 
@@ -83,7 +98,7 @@ export const GROWS: Record<Job, Stat[]> = {
   Defender: ['weapons', 'eyesight', 'weapons', 'morale'], Builder: ['crafting', 'weapons', 'crafting', 'speed'],
   Scout: ['wits', 'speed', 'eyesight', 'wits'], 'All-rounder': ['weapons', 'wits', 'crafting', 'speed', 'eyesight', 'morale'],
 };
-export type Who = 'dot' | 'marlow' | 'nell' | 'jun' | 'pippa' | 'otis' | 'abe' | 'rosa' | 'fitz' | 'viv' | 'gus' | 'mina' | 'walt' | 'ines' | 'theo' | 'bea' | 'kofi' | 'lars' | 'yuki' | 'hattie';
+export type Who = 'dot' | 'marlow' | 'nell' | 'jun' | 'pippa' | 'otis' | 'abe' | 'rosa' | 'fitz' | 'viv' | 'gus' | 'mina' | 'walt' | 'ines' | 'theo' | 'bea' | 'kofi' | 'lars' | 'yuki' | 'hattie' | 'joan' | 'greta' | 'omar' | 'priya';
 type Person = { name: string; was: string; bio: string; job: Job; rarity: number; gun: Model; power: Power; stats: [number, number, number, number, number, number]; food: number; ammo: number; from: number };
 /** Stats are in the order above. `from` is the first day they may call on the radio. */
 export const PEOPLE: Record<Who, Person> = {
@@ -91,22 +106,26 @@ export const PEOPLE: Record<Who, Person> = {
   marlow: { name: 'Marlow', was: 'Carpenter', bio: 'Built half the houses in town. Takes it personally when somebody eats one.', job: 'Builder', rarity: 0, gun: 'nailer', power: 'mend', stats: [1, 0, 3, 1, 1, 1], food: 2, ammo: 2, from: 1 },
   dot: { name: 'Dot', was: 'Postwoman', bio: 'Forty years on the same round. Neither dogs nor the undead have ever stopped her.', job: 'All-rounder', rarity: 0, gun: 'postal', power: 'parcel', stats: [2, 2, 0, 2, 1, 1], food: 2, ammo: 2, from: 1 },
   jun: { name: 'Big Jun', was: 'Wrestler', bio: 'Retired undefeated. Cries at films, and is not sorry about it.', job: 'Defender', rarity: 0, gun: 'farmgate', power: 'stomp', stats: [3, 0, 1, 1, 0, 2], food: 3, ammo: 2, from: 2 },
-  mina: { name: 'Mina', was: 'Librarian', bio: 'Has read every survival guide. Has notes on most of them.', job: 'Scout', rarity: 0, gun: 'postal', power: 'chill', stats: [1, 2, 0, 4, 1, 1], food: 2, ammo: 2, from: 3 },
-  gus: { name: 'Gus', was: 'Bus driver', bio: 'Always on time, even now. Nobody is quite sure on time for what.', job: 'Scout', rarity: 0, gun: 'fizzer', power: 'encore', stats: [1, 1, 1, 2, 3, 1], food: 2, ammo: 2, from: 3 },
+  mina: { name: 'Mina', was: 'Librarian', bio: 'Has read every survival guide. Has notes on most of them.', job: 'Scout', rarity: 0, gun: 'postal', power: 'hush', stats: [1, 2, 0, 4, 1, 1], food: 2, ammo: 2, from: 3 },
+  gus: { name: 'Gus', was: 'Bus driver', bio: 'Always on time, even now. Nobody is quite sure on time for what.', job: 'Scout', rarity: 0, gun: 'fizzer', power: 'express', stats: [1, 1, 1, 2, 3, 1], food: 2, ammo: 2, from: 3 },
   pippa: { name: 'Pippa', was: 'Fairground sharpshooter', bio: 'Banned from every stall on the pier for winning too many bears.', job: 'Defender', rarity: 1, gun: 'fairground', power: 'bullseye', stats: [3, 4, 0, 1, 1, 1], food: 2, ammo: 3, from: 5 },
-  walt: { name: 'Walt', was: 'Bricklayer', bio: 'Slow and steady, and extremely level.', job: 'Builder', rarity: 0, gun: 'farmgate', power: 'mend', stats: [2, 0, 4, 1, 0, 1], food: 3, ammo: 2, from: 5 },
+  walt: { name: 'Walt', was: 'Bricklayer', bio: 'Slow and steady, and extremely level.', job: 'Builder', rarity: 0, gun: 'farmgate', power: 'bricks', stats: [2, 0, 4, 1, 0, 1], food: 3, ammo: 2, from: 5 },
   otis: { name: 'Otis', was: 'Ice cream man', bio: 'The van still plays its tune. That may be how they keep finding you.', job: 'All-rounder', rarity: 1, gun: 'cola', power: 'chill', stats: [2, 1, 1, 2, 2, 4], food: 2, ammo: 2, from: 6 },
-  bea: { name: 'Bea', was: 'Nurse', bio: 'Three night shifts in a row used to be the hard part.', job: 'Scout', rarity: 1, gun: 'stapler', power: 'mend', stats: [2, 1, 1, 4, 3, 2], food: 1, ammo: 2, from: 8 },
+  bea: { name: 'Bea', was: 'Nurse', bio: 'Three night shifts in a row used to be the hard part.', job: 'Scout', rarity: 1, gun: 'stapler', power: 'patch', stats: [2, 1, 1, 4, 3, 2], food: 1, ammo: 2, from: 8 },
   abe: { name: 'Abe', was: 'Electrician', bio: 'Has been struck by lightning four times and calls it field research.', job: 'Builder', rarity: 1, gun: 'jumpstart', power: 'spark', stats: [3, 1, 4, 3, 1, 1], food: 2, ammo: 2, from: 11 },
-  theo: { name: 'Theo', was: 'Bin man', bio: 'Knows every back alley in town, by smell.', job: 'Scout', rarity: 0, gun: 'doorbell', power: 'stomp', stats: [2, 1, 2, 3, 3, 1], food: 2, ammo: 2, from: 12 },
+  theo: { name: 'Theo', was: 'Bin man', bio: 'Knows every back alley in town, by smell.', job: 'Scout', rarity: 0, gun: 'doorbell', power: 'binday', stats: [2, 1, 2, 3, 3, 1], food: 2, ammo: 2, from: 12 },
+  joan: { name: 'Joan', was: 'Baker', bio: 'Up at four every morning regardless. Somebody has to be.', job: 'All-rounder', rarity: 1, gun: 'brulee', power: 'oven', stats: [3, 1, 3, 2, 1, 3], food: 1, ammo: 2, from: 10 },
+  greta: { name: 'Greta', was: 'Trawler skipper', bio: 'Forty years at sea. Says the smell is about the same.', job: 'Defender', rarity: 1, gun: 'doorbell', power: 'net', stats: [4, 2, 2, 1, 1, 2], food: 3, ammo: 2, from: 13 },
   rosa: { name: 'Rosa', was: 'Chef', bio: 'Two stars, one temper. Everything leaves her kitchen well done.', job: 'Defender', rarity: 2, gun: 'brulee', power: 'flambe', stats: [5, 1, 1, 2, 2, 3], food: 1, ammo: 3, from: 14 },
-  ines: { name: 'Ines', was: 'Architect', bio: 'The base finally has a proper drainage plan.', job: 'Builder', rarity: 2, gun: 'stapler', power: 'encore', stats: [2, 2, 6, 4, 1, 1], food: 2, ammo: 2, from: 16 },
-  kofi: { name: 'Kofi', was: 'Cycle courier', bio: 'Has never once waited for a green light.', job: 'Scout', rarity: 1, gun: 'orchard', power: 'parcel', stats: [3, 3, 0, 4, 6, 2], food: 2, ammo: 2, from: 18 },
+  ines: { name: 'Ines', was: 'Architect', bio: 'The base finally has a proper drainage plan.', job: 'Builder', rarity: 2, gun: 'stapler', power: 'brace', stats: [2, 2, 6, 4, 1, 1], food: 2, ammo: 2, from: 16 },
+  kofi: { name: 'Kofi', was: 'Cycle courier', bio: 'Has never once waited for a green light.', job: 'Scout', rarity: 1, gun: 'orchard', power: 'rounds', stats: [3, 3, 0, 4, 6, 2], food: 2, ammo: 2, from: 18 },
   fitz: { name: 'Fitz', was: 'Fireworks maker', bio: 'Still has both eyebrows, most weeks.', job: 'Defender', rarity: 2, gun: 'flare', power: 'finale', stats: [6, 2, 2, 1, 1, 4], food: 2, ammo: 4, from: 20 },
-  lars: { name: 'Lars', was: 'Lighthouse keeper', bio: 'Used to being alone, and to staring into the dark.', job: 'Defender', rarity: 2, gun: 'lighthouse', power: 'bullseye', stats: [5, 7, 1, 2, 0, 1], food: 2, ammo: 3, from: 23 },
+  omar: { name: 'Omar', was: 'Magician', bio: 'Still has not told anybody how the trick with the van worked.', job: 'Scout', rarity: 2, gun: 'cola', power: 'vanish', stats: [3, 3, 1, 6, 5, 3], food: 2, ammo: 2, from: 21 },
+  lars: { name: 'Lars', was: 'Lighthouse keeper', bio: 'Used to being alone, and to staring into the dark.', job: 'Defender', rarity: 2, gun: 'lighthouse', power: 'beam', stats: [5, 7, 1, 2, 0, 1], food: 2, ammo: 3, from: 23 },
   viv: { name: 'Viv', was: 'Beekeeper', bio: 'The bees survived as well. They are not happy about any of this.', job: 'All-rounder', rarity: 2, gun: 'geyser', power: 'swarm', stats: [5, 3, 2, 4, 3, 3], food: 2, ammo: 2, from: 26 },
-  yuki: { name: 'Yuki', was: 'Watchmaker', bio: 'Can fix anything with small enough screws.', job: 'Builder', rarity: 3, gun: 'toaster', power: 'spark', stats: [5, 4, 9, 6, 3, 2], food: 1, ammo: 2, from: 30 },
-  hattie: { name: 'Hattie', was: 'Stunt pilot, 84', bio: 'Came out of retirement for this. Says it is all a bit tame.', job: 'Defender', rarity: 3, gun: 'bonfire', power: 'finale', stats: [9, 6, 2, 5, 5, 6], food: 1, ammo: 3, from: 35 },
+  priya: { name: 'Priya', was: 'Jeweller', bio: 'Can spot a real diamond from the far end of a dark field.', job: 'All-rounder', rarity: 2, gun: 'jumpstart', power: 'shine', stats: [4, 6, 4, 4, 2, 2], food: 1, ammo: 2, from: 28 },
+  yuki: { name: 'Yuki', was: 'Watchmaker', bio: 'Can fix anything with small enough screws.', job: 'Builder', rarity: 3, gun: 'toaster', power: 'overwind', stats: [5, 4, 9, 6, 3, 2], food: 1, ammo: 2, from: 30 },
+  hattie: { name: 'Hattie', was: 'Stunt pilot, 84', bio: 'Came out of retirement for this. Says it is all a bit tame.', job: 'Defender', rarity: 3, gun: 'bonfire', power: 'strafe', stats: [9, 6, 2, 5, 5, 6], food: 1, ammo: 3, from: 35 },
 };
 export const WHO = Object.keys(PEOPLE) as Who[];
 export const MAX_SKILL = 20;
@@ -114,7 +133,11 @@ export const xpNeeds = (level: number) => Math.round(30 * 1.33 ** (level - 1) / 
 
 /** How many can stand and shoot from each building, and how many it has beds for. */
 export const ROOFS: Partial<Record<Kind, number>> = { core: 4, tower: 1, shelter: 2, bunker: 3, barge: 4 };
-export const BEDS: Partial<Record<Kind, number>> = { core: 4, shelter: 2, bunker: 2, barge: 4 };
+export const BEDS: Partial<Record<Kind, number>> = { core: 4, shelter: 2, bunker: 2, barge: 4, bunk: 4 };
+/** The most who can be in the base on any one day. Everyone else rests. */
+export const TEAM = 8;
+/** What each person resting adds to the team: they cook, mend and sharpen for the others. */
+export const HELP = { fight: 0.35, work: 0.2 };
 /** From a watchtower they see further. */
 export const seesFurther = (level: number) => 1.35 + 0.03 * level;
 export const RUN = 7;
@@ -141,4 +164,6 @@ export interface Survivor {
   aim: number;
   /** A spot they were told to watch tonight. Zombies near it are shot first. */
   watch?: { x: number; y: number };
+  /** The last day they had breakfast, so nobody eats twice by swapping. */
+  ate?: number;
 }

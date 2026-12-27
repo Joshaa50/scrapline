@@ -40,7 +40,7 @@ export const PLOT = { from: 7, to: 38 };
 export const MAX_LEVEL = 10;
 
 export type GunKind = 'turret' | 'mortar' | 'arc' | 'sniper' | 'flamer' | 'rocket';
-export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'snare' | 'juke' | 'flood' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
+export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'bunk' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'snare' | 'juke' | 'flood' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
 export type Tab = 'Housing' | 'Defences' | 'Decorations';
 export const TABS: Tab[] = ['Housing', 'Defences', 'Decorations'];
 export interface Def {
@@ -57,6 +57,7 @@ export const BUILDINGS: Record<Kind, Def> = {
   shelter: { name: 'Shack', hint: 'Beds for two more survivors, who can shoot from inside.', tab: 'Housing', size: 2, hp: 240, cost: { wood: 7 }, hours: 3, limit: [2, 2, 3, 3, 4, 4, 5, 5, 6, 6] },
   bunker: { name: 'Bunker', hint: 'Very tough. Beds for two, and room for three to shoot from.', tab: 'Housing', size: 2, hp: 700, cost: { wood: 30, stone: 30 }, hours: 6, limit: [0, 1, 1, 2, 2, 3, 3, 4, 4, 4] },
   barge: { name: 'Canal barge', hint: 'Hauled up the hill by nobody knows who. Beds for four, and four can shoot from the portholes. Bought with gold, and ready at once.', tab: 'Housing', size: 3, hp: 1800, cost: { gold: 800 }, hours: 0, limit: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+  bunk: { name: 'Bunkhouse', hint: 'Beds for four who are resting. Tap it to choose who is in the base today.', tab: 'Housing', size: 2, hp: 260, cost: { wood: 10, stone: 4 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
   store: { name: 'Storehouse', hint: 'Keeps more food and ammo. If it is wrecked, you lose the room.', tab: 'Housing', size: 2, hp: 260, cost: { wood: 14 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
   farm: { name: 'Vegetable garden', hint: 'Grows food every night.', tab: 'Housing', size: 2, hp: 180, cost: { wood: 14 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
   press: { name: 'Ammo bench', hint: 'Makes ammo every night.', tab: 'Housing', size: 2, hp: 200, cost: { wood: 12, stone: 8 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
@@ -92,7 +93,7 @@ export const isFlat = (k: Kind) => k === 'spikes' || k === 'trench' || k === 'mi
 export const isDecor = (k: Kind) => BUILDINGS[k].tab === 'Decorations';
 /** Goes up at once, with nobody needed to build it. */
 export const isQuick = (k: Kind) => isLine(k) || isDecor(k) || k === 'barge' || k === 'juke' || k === 'flood';
-export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'barge' || k === 'flood' ? 1 : MAX_LEVEL;
+export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'bunk' || k === 'barge' || k === 'flood' ? 1 : MAX_LEVEL;
 /** The level of the main house that first allows a building. */
 export const firstLevel = (k: Kind) => BUILDINGS[k].limit.findIndex(n => n > 0) + 1;
 export const unlocksAt = (level: number) => KINDS.filter(k => firstLevel(k) === level && k !== 'core');

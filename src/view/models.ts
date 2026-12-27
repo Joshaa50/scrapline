@@ -61,6 +61,8 @@ const late: Partial<Record<Kind, Part[]>> = {
   rocket: [['box', 0, 0, 0, 0.98, 0.3, 0.98, 0x5a6e8a], ['cyl', 0, 0.3, 0, 0.5, 0.25, 0.5, DARK]],
 };
 const extra: Partial<Record<Kind, Part[]>> = {
+  bunk: [['box', 0, 0, 0, 0.98, 0.1, 0.98, 0xb0a890], ['box', 0, 0.06, 0, 0.72, 0.42, 0.9, 0xc4643c], ['box', 0, 0.46, 0, 0.92, 0.09, 0.98, 0x8a3a2a], ['box', 0, 0.55, 0, 0.66, 0.09, 0.98, 0x9a4632], ['box', 0, 0.64, 0, 0.36, 0.09, 0.98, 0xaa523a],
+    ...[-0.3, 0, 0.3].flatMap((z): Part[] => [['box', 0.37, 0.2, z, 0.04, 0.17, 0.17, GLOW], ['box', -0.37, 0.2, z, 0.04, 0.17, 0.17, GLOW]]), ['box', 0, 0.06, 0.46, 0.2, 0.32, 0.04, PLANK], ['box', 0.24, 0.6, -0.3, 0.12, 0.26, 0.12, 0x9a948c], ['box', 0.44, 0.1, 0.3, 0.1, 0.1, 0.34, 0x4a90e0], ['box', 0.44, 0.2, 0.18, 0.1, 0.05, 0.1, CREAM]],
   bunker: [['cyl', 0, 0, 0, 1, 0.12, 1, 0x9a948c], ['cyl', 0, 0.1, 0, 0.9, 0.5, 0.9, 0xb4aea4], ['cyl', 0, 0.34, 0, 0.93, 0.12, 0.93, 0x3a4048], ['cyl', 0, 0.58, 0, 0.98, 0.1, 0.98, 0x8c867c], ...[0, 1, 2, 3, 4, 5, 6, 7].map((i): Part => ['ball', Math.cos(i * 0.785) * 0.42, 0.64, Math.sin(i * 0.785) * 0.42, 0.24, 0.14, 0.24, 0xd8bc84])],
   press: [['box', 0, 0, 0, 0.96, 0.08, 0.96, 0xb0a890], ['box', 0, 0.08, 0, 0.8, 0.36, 0.5, WOOD], ['box', 0, 0.42, 0, 0.9, 0.08, 0.6, PLANK], ['cyl', -0.2, 0.5, 0, 0.2, 0.34, 0.2, STEEL], ['box', -0.2, 0.84, 0, 0.34, 0.08, 0.26, 0xe0503a], ...[0.05, 0.18, 0.31].map((x): Part => ['cyl', x, 0.5, 0.1, 0.09, 0.24, 0.09, YELLOW]), ['box', 0.2, 0.08, 0.36, 0.34, 0.22, 0.2, 0x5a8a4a], ['box', -0.24, 0.08, 0.36, 0.34, 0.22, 0.2, 0x5a8a4a]],
   radio: [['box', 0, 0, 0, 0.96, 0.1, 0.96, 0xb0a890], ['box', 0, 0.1, 0, 0.66, 0.36, 0.66, 0xd8704a], ['box', 0, 0.44, 0, 0.76, 0.08, 0.76, 0xa84a34], ['box', 0.34, 0.12, 0, 0.04, 0.26, 0.2, PLANK], ['cyl', 0, 0.5, 0, 0.08, 0.5, 0.08, STEEL], ['ball', 0.08, 0.82, 0, 0.3, 0.6, 0.6, 0xe8f0f6, 0, 0.5], ['ball', 0.22, 1.1, 0, 0.12, 0.12, 0.12, 0xf0523a], ['cyl', -0.24, 0.5, -0.24, 0.05, 0.9, 0.05, STEEL]],
@@ -191,6 +193,10 @@ const LOOKS: Record<ZKind | Who, Look> = {
   lars: { skin: 0xf6cda8, top: 0xe8b83a, legs: 0x2a3a5a, hair: 0xe8b83a, scale: 1.06, wide: 1.1, style: 'beanie', beard: 0xf0e0b0 },
   yuki: { skin: 0xf4d0a8, top: 0x8a3a5a, legs: 0x3a2a3a, hair: 0x1c1a20, scale: 0.92, wide: 0.88, style: 'bun', glasses: true, apron: 0xc8a868 },
   hattie: { skin: 0xf0bd98, top: 0x8a5a34, legs: 0xc8b890, hair: 0xf4f4f8, scale: 0.95, wide: 0.95, style: 'curly', glasses: true, pack: 0x6a4a2a },
+  joan: { skin: 0xf6cda8, top: 0xf0e4d0, legs: 0x6a8ac0, hair: 0xb0563a, scale: 0.97, wide: 1.15, style: 'bun', apron: 0xf08ab8 },
+  greta: { skin: 0xe8b084, top: 0x2a5a6a, legs: 0x2a3440, hair: 0xe8c83a, scale: 1.06, wide: 1.2, style: 'beanie', pack: 0xe8c83a },
+  omar: { skin: 0xa8703e, top: 0x3a2050, legs: 0x1c1a24, hair: 0x1c1618, scale: 1.02, wide: 0.9, style: 'short', beard: 0x1c1618, apron: 0xc83a5a },
+  priya: { skin: 0xa86a42, top: 0x2ab8a0, legs: 0x5a2a6a, hair: 0x1c1618, scale: 0.94, wide: 0.88, style: 'long', glasses: true },
   walker: { skin: 0x8fcf5a, top: 0x7a6fa8, legs: 0x4f4a6a, hair: 0x3a4a30, scale: 1, wide: 1, eyes: 0xffffff },
   runner: { skin: 0xb4d94a, top: 0xe0524a, legs: 0x3d4f7a, hair: 0xe0524a, scale: 0.92, wide: 0.82, eyes: 0xfff0a0 },
   brute: { skin: 0x5fae5a, top: 0x6a4a3a, legs: 0x3a3a4a, hair: 0x5fae5a, scale: 1.45, wide: 1.45, eyes: 0xffd24a },

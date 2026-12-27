@@ -5,7 +5,7 @@ import {
   waveMix, waveSides, waveSize, zombieHp, zombieHurt,
 } from './data.ts';
 import type { Bag, Item, Kind, MissionKind, Mood, Omen, Perk, Toss, Trait, Weather, WildKind, ZKind } from './data.ts';
-import { BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
+import { HELP, TEAM, HUSH, NET, SMELL, BRACE, WOUND, SHINE, BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
 import type { Class, Model, Stat, Survivor, Weapon, Who } from './crew.ts';
 import { DX, DY, Rng, downhill, flowField, moveCircle } from './grid.ts';
 
@@ -64,7 +64,7 @@ export type GameEvent =
 export interface SaveData {
   v: 6; wild: Wild[]; door?: Who[]; mood?: Mood; seed: number; day: number; record: number; hour: number; morning: boolean; weather: Weather; stash: Record<Item, number>; tosses: Record<Toss, number>;
   /** Added later, so older saves may not have these. */
-  sides?: number[][]; perks?: Partial<Record<Perk, number>>; gift?: Perk[]; cut?: number; lit?: boolean;
+  sides?: number[][]; perks?: Partial<Record<Perk, number>>; gift?: Perk[]; cut?: number; lit?: boolean; resting?: Survivor[];
   buildings: Building[]; crew: Survivor[]; weapons: Weapon[]; missions: Mission[]; nextId: number; rank: number; xp: number; kills: number; won: boolean; auto: boolean; crate: number; done: number;
 }
 /** How last night went. Shown once, then cleared. */
@@ -91,7 +91,10 @@ export class Game {
   /** Seconds until each can be thrown again. */
   waits: Record<Toss, number> = { grenade: 0, molotov: 0, toolkit: 0 };
   buildings: Building[] = [];
+  /** Who is in the base today. */
   crew: Survivor[] = [];
+  /** Everyone else, asleep in the bunkhouse. */
+  resting: Survivor[] = [];
   wild: Wild[] = [];
   mood: Mood = 'tense';
   /** Strangers waiting outside this morning. */
@@ -99,7 +102,7 @@ export class Game {
   weapons: Weapon[] = [];
   missions: Mission[] = [];
   zombies: Zombie[] = [];
-  fires: { x: number; y: number; r: number; left: number; t: number; hurt: number }[] = [];
+  fires: { x: number; y: number; r: number; left: number; t: number; hurt: number; by?: Who }[] = [];
   queue: { at: number; kind: ZKind; side: number; lamp?: boolean }[] = [];
   /** Which wave is on, counting from 1. 0 is the time before the first. */
   wave = 0;
@@ -137,6 +140,8 @@ export class Game {
   /** The zombie everyone is aiming at, and the seconds left. */
   mark: { z: Zombie; left: number } | null = null;
   private encore = 0;
+  /** Seconds left of each power that lasts. */
+  smell = 0; braced = 0; wound = 0; shine = 0;
   private think = 0;
   events: GameEvent[] = [];
   /** Goes up whenever a building changes, so the view knows to redraw. */
@@ -187,7 +192,7 @@ export class Game {
     return JSON.parse(JSON.stringify({
       v: 6, wild: this.wild, door: this.door, mood: this.mood, seed: this.rng.s, day: this.day, record: this.record, hour: this.hour, morning: this.morning, weather: this.weather, stash: this.stash, tosses: this.tosses, buildings: this.buildings, crew: this.crew, weapons: this.weapons,
       missions: this.missions, nextId: this.nextId, rank: this.rank, xp: this.xp, kills: this.kills, won: this.won, auto: this.auto, crate: this.crate, done: this.done,
-      sides: this.sides, perks: this.perks, gift: this.gift, cut: this.cut, lit: this.lit,
+      sides: this.sides, perks: this.perks, gift: this.gift, cut: this.cut, lit: this.lit, resting: this.resting,
     } satisfies SaveData));
   }
   static load(s: SaveData) {
@@ -205,7 +210,7 @@ export class Game {
     for (const b of g.buildings) if (b.doing) { const n = b.doing === 'fix' ? FIX_HOURS : buildHours(b.kind, b.level + 1); b.work = Math.min(b.work, n) ; b.total = n; }
     // Nothing is saved at night, so the main house is always whole, even if it could take less when this was saved.
     g.core.hp = maxHp('core', g.hq);
-    g.changed();
+    g.changed(); g.trim();
     if ((v as number) === 5) g.grow(110);
     return g;
   }
@@ -227,6 +232,11 @@ export class Game {
   perk(p: Perk) { return this.perks[p] ?? 0; }
   /** People already on their way here with a rescuer, who will need a bed. */
   get coming() { return this.missions.filter(m => m.kind === 'call' && m.total).length; }
+  get everyone() { return [...this.crew, ...this.resting]; }
+  /** Damage and work, for everyone in the team, from the people resting. */
+  get helped() { const n = this.resting.length; return { fight: 1 + HELP.fight * n, work: 1 + HELP.work * n }; }
+  /** How many can be in the base in one day. The bunkhouse is only for resting. */
+  get spaces() { return Math.min(TEAM, this.buildings.reduce((a, b) => a + (b.level > 0 && b.kind !== 'bunk' ? BEDS[b.kind] ?? 0 : 0), 0)); }
   get beds() { return this.buildings.reduce((a, b) => a + (b.level > 0 ? BEDS[b.kind] ?? 0 : 0), 0); }
   get cheer() { return 1 + Math.min(0.5, this.buildings.filter(b => isDecor(b.kind)).length * 0.03); }
   get hasRadio() { return this.buildings.some(b => b.kind === 'radio' && this.works(b)); }
@@ -332,7 +342,7 @@ export class Game {
   remove(b: Building) {
     if (b.kind === 'core') return false;
     if (this.dark) return this.refuse('Wait for the morning');
-    if (BEDS[b.kind] && b.level > 0 && this.crew.length + this.coming > this.beds - BEDS[b.kind]!) return this.refuse(this.crew.length > this.beds - BEDS[b.kind]! ? 'Somebody sleeps there' : 'Somebody is on their way, and needs that bed');
+    if (BEDS[b.kind] && b.level > 0 && this.everyone.length + this.coming > this.beds - BEDS[b.kind]!) return this.refuse(this.everyone.length > this.beds - BEDS[b.kind]! ? 'Somebody sleeps there' : 'Somebody is on their way, and needs that bed');
     const v = this.value(b);
     for (const k of ITEM_KEYS) this.stash[k] += v[k] ?? 0;
     this.buildings.splice(this.buildings.indexOf(b), 1);
@@ -397,7 +407,7 @@ export class Game {
   }
   /** What the next level brings. */
   learns(c: Survivor): Stat { const g = GROWS[PEOPLE[c.id].job]; return g[(c.level - 1) % g.length]; }
-  craft(c: Survivor) { return (1 + 0.18 * this.stat(c, 'crafting')) * (1 + 0.08 * this.perk('hands')) * (c.hungry ? 0.5 : 1); }
+  craft(c: Survivor) { return (1 + 0.18 * this.stat(c, 'crafting')) * (1 + 0.08 * this.perk('hands')) * this.helped.work * (c.hungry ? 0.5 : 1); }
   takes(c: Survivor, b: Building | null, kind: Kind, to: number) { return (b && b.hp <= 0 ? FIX_HOURS : buildHours(kind, to)) / this.craft(c); }
   builder(b: Building) { return this.crew.find(c => c.job?.how === 'build' && c.job.id === b.id) ?? null; }
   workProblem(c: Survivor): string | null { const n = PEOPLE[c.id].name; return this.dark ? 'Wait for the morning' : c.hurt ? `${n} is resting today` : c.job ? `${n} is busy` : null; }
@@ -495,7 +505,7 @@ export class Game {
   }
   /** Somebody out there finds your frequency. */
   private call() {
-    const out = WHO.filter(w => PEOPLE[w].from <= this.day && !this.crew.some(c => c.id === w));
+    const out = WHO.filter(w => PEOPLE[w].from <= this.day && !this.everyone.some(c => c.id === w));
     if (out.length) this.missions.push({ ...this.offer('call', out[0]), until: this.day + 2 });
   }
   /** Fills up the board for a new day. */
@@ -517,7 +527,7 @@ export class Game {
     if (m.total) return 'Somebody has already gone';
     if (!who.length) return 'Choose who goes';
     for (const c of who) { const p = this.workProblem(c); if (p) return p; }
-    if (m.kind === 'call' && this.crew.length + this.coming >= this.beds) return 'You need another bed first. Build a shack.';
+    if (m.kind === 'call' && this.everyone.length + this.coming >= this.beds) return 'You need another bed first. Build a bunkhouse.';
     if (m.kind === 'overnight') return this.guard.length - who.length < STAY_HOME ? `At least ${STAY_HOME} people have to stay for the night` : null;
     return this.missionHours(m, who) > this.hoursLeft + 0.01 ? 'They would not be back before the night' : null;
   }
@@ -576,7 +586,7 @@ export class Game {
     }
   }
   gun(c: Survivor) { return this.weapons.find(w => w.id === c.gun)!; }
-  holder(w: Weapon) { return this.crew.find(c => c.gun === w.id) ?? null; }
+  holder(w: Weapon) { return this.everyone.find(c => c.gun === w.id) ?? null; }
   /** Gives somebody a weapon. Whoever had it takes theirs in return. */
   arm(c: Survivor, w: Weapon) { const o = this.holder(w); if (o) o.gun = c.gun; c.gun = w.id; this.events.push({ t: 'build' }); }
   starProblem(w: Weapon): string | null { return w.stars >= MAX_STARS ? 'Five stars already' : this.stash.parts < starCost(w) ? 'Not enough weapon parts' : null; }
@@ -638,10 +648,11 @@ export class Game {
   startDay() {
     if (!this.morning) return;
     this.morning = false;
-    for (const c of this.crew) { const n = PEOPLE[c.id].food; c.hungry = this.stash.food < n; if (!c.hungry) this.stash.food -= n; }
+    for (const c of this.crew) this.eat(c);
     if (this.crew.some(c => c.hungry)) this.toast('There was not enough food for everyone', true);
     this.events.push({ t: 'day', n: this.day });
   }
+  private eat(c: Survivor) { const n = PEOPLE[c.id].food; c.ate = this.day; c.hungry = this.stash.food < n; if (!c.hungry) this.stash.food -= n; }
   get appetite() { return this.crew.reduce((a, c) => a + PEOPLE[c.id].food, 0); }
   get needsAmmo() { return this.guard.reduce((a, c) => a + PEOPLE[c.id].ammo, 0); }
 
@@ -649,7 +660,7 @@ export class Game {
     if (this.dark || this.waiting) return;
     // Only an overnight trip stays out. Other missions fit in the day, so this just calls people in early.
     for (const m of [...this.missions]) if (m.total && m.kind !== 'overnight') { for (const c of this.crew) if (c.job?.how === 'mission' && c.job.id === m.id) c.job = null; m.left = m.total = 0; }
-    this.rest(); this.passing = false; this.mark = null; this.harm = {}; this.breach = [0, 0, 0, 0];
+    this.trim(); this.rest(); this.passing = false; this.mark = null; this.harm = {}; this.breach = [0, 0, 0, 0];
     this.hour = DAY;
     const h = this.horde(), kinds: ZKind[] = ZKINDS.flatMap(k => k === 'boss' ? [] : Array<ZKind>(h[k]).fill(k));
     for (let i = kinds.length - 1; i > 0; i--) { const j = this.rng.int(0, i); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
@@ -662,7 +673,7 @@ export class Game {
       if (h.boss && w === WAVES.length - 1) this.queue.push({ kind: 'boss', side: this.sides[w][0], at: w * 1000 + 2 });
     });
     this.queue.sort((a, b) => a.at - b.at);
-    this.dark = true; this.nightTime = 0; this.wave = 0; this.next = READY; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = 0; this.fires = [];
+    this.dark = true; this.nightTime = 0; this.wave = 0; this.next = READY; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = this.smell = this.braced = this.wound = this.shine = 0; this.fires = [];
     for (const k in this.waits) this.waits[k as Toss] = 0;
     let bare = 0;
     for (const c of this.crew) c.kills = 0;
@@ -679,9 +690,13 @@ export class Game {
     this.queue.sort((a, b) => a.at - b.at);
     this.events.push({ t: 'wave', n: this.wave });
   }
-  private spawn(kind: ZKind, side: number, lamp = false) {
+  /** Somewhere along one side of the map. */
+  private edge(side: number, kind: ZKind): Spot {
     const a = SIZE / 2 + (kind === 'boss' ? 0 : this.rng.range(-9, 9)), far = SIZE / 2 - 1.5;
-    this.put(kind, DX[side] ? SIZE / 2 + DX[side] * far : a, DY[side] ? SIZE / 2 + DY[side] * far : a, side, lamp);
+    return { x: DX[side] ? SIZE / 2 + DX[side] * far : a, y: DY[side] ? SIZE / 2 + DY[side] * far : a };
+  }
+  private spawn(kind: ZKind, side: number, lamp = false) {
+    const e = this.edge(side, kind); this.put(kind, e.x, e.y, side, lamp);
     if (lamp && !this.lit) { this.lit = true; this.toast('One of them has a lantern. Tap it and everyone aims at it. Stop it before it reaches a building for gold and faster powers.'); }
   }
   private put(kind: ZKind, x: number, y: number, side: number, lamp = false) {
@@ -710,7 +725,7 @@ export class Game {
     }
     while (this.queue.length && this.queue[0].at <= this.nightTime && this.wave > 0) { const q = this.queue.shift()!; this.spawn(q.kind, q.side, q.lamp); if (q.kind === 'boss') { const z = this.zombies[this.zombies.length - 1]; this.toast(`${this.chapter.boss} is here`, true); this.events.push({ t: 'boss', x: z.x, y: z.y }); } }
     const hurry = (this.zombies.some(z => this.has(z, 'fast')) ? 1.35 : 1) * (this.weather === 'heat' ? 1.15 : this.weather === 'snow' ? 0.85 : 1);
-    for (const f of this.fires) { f.left -= dt; if ((f.t -= dt) <= 0) { f.t = 0.4; for (const z of this.zombies) if (Math.hypot(z.x - f.x, z.y - f.y) < f.r) this.damage(z, f.hurt); } }
+    for (const f of this.fires) { f.left -= dt; if ((f.t -= dt) <= 0) { f.t = 0.4; for (const z of this.zombies) if (Math.hypot(z.x - f.x, z.y - f.y) < f.r) this.damage(z, f.hurt, f.by); } }
     this.fires = this.fires.filter(f => f.left > 0);
     for (const z of [...this.zombies]) { this.tickZombie(z, dt, hurry); if (this.report) return; }
     this.separate();
@@ -733,14 +748,17 @@ export class Game {
     if (held) { for (let n = 4 + (isBossNight(day) ? 3 : omenOf(day) ? 2 : 0) + (day > 20 ? 1 : 0); n > 0; n--) cards.push(this.draw([], isBossNight(day) || omenOf(day) ? 0.12 : 0)); if (this.rng.chance(0.25) || day === 3) cards.push(this.weaponCard(0)); }
     if (this.rank > was) cards.push(...this.box(0));
     for (const c of this.crew) { this.learn(c, Math.round(c.kills * 0.6) + 3); if (c.hurt) c.hurt--; }
+    // Resting people heal, and pick up a little from the others.
+    for (const c of this.resting) { this.learn(c, 5); if (c.hurt) c.hurt--; }
     if (held) {
       this.stash.gold += 6 + Math.round(day * 0.8) + 5 * this.perk('gold') + (isBossNight(day) ? 25 : 0);
       if (this.day % 2 === 0 && this.wild.length < 90) this.grow(3);
       if (day >= LAST_NIGHT) this.won = true;
       this.day++;
       this.record = Math.max(this.record, this.day);
-      this.stash.food = Math.max(this.stash.food, Math.min(this.storage, this.stash.food + this.yields('farm'))); this.stash.ammo = Math.max(this.stash.ammo, Math.min(this.storage, this.stash.ammo + this.yields('press')));
     } else this.day = checkpointFor(day);
+    // The gardens and benches carry on even after a bad night, so nobody gets stuck with nothing to shoot.
+    this.stash.food = Math.max(this.stash.food, Math.min(this.storage, this.stash.food + this.yields('farm'))); this.stash.ammo = Math.max(this.stash.ammo, Math.min(this.storage, this.stash.ammo + this.yields('press')));
     const crate = this.day % CHECKPOINT === 0 && this.crate < this.day;
     if (crate) { this.crate = this.day; cards.push(...this.box(1)); this.gift = this.offerPerks(); }
     // Fences, traps and anything still standing are put right. Wrecks wait for somebody to mend them.
@@ -750,6 +768,7 @@ export class Game {
     const out = this.missions.filter(m => m.kind === 'overnight' && m.total);
     for (const c of this.guard) { c.told = false; delete c.watch; const h = this.buildings.find(b => b.id === c.home); if (!h || !this.works(h)) this.settle(c); else this.run(c, c.home); }
     for (const m of out) this.back(m);
+    this.trim();
     this.post(); this.door = []; if (held) this.knock();
     this.weather = this.day < 3 ? 'sun' : this.rng.pick(SKIES[chapterOf(this.day) - 1]);
     this.sides = this.rollSides();
@@ -790,8 +809,8 @@ export class Game {
 
   /** Two strangers turn up on the second day and after every checkpoint, if there is a bed for one. */
   private knock() {
-    if (this.day % CHECKPOINT !== 2 || this.crew.length >= this.beds) return;
-    const out = WHO.filter(w => PEOPLE[w].from <= this.day + 4 && !this.crew.some(c => c.id === w) && !this.missions.some(m => m.who === w));
+    if (this.day % CHECKPOINT !== 2 || this.everyone.length >= this.beds) return;
+    const out = WHO.filter(w => PEOPLE[w].from <= this.day + 4 && !this.everyone.some(c => c.id === w) && !this.missions.some(m => m.who === w));
     while (out.length && this.door.length < 2) this.door.push(out.splice(this.rng.int(0, out.length - 1), 1)[0]);
   }
   /** Lets one of them in. The other moves on, and may call on the radio some day. */
@@ -900,6 +919,7 @@ export class Game {
   }
   private smash(b: Building, n: number, z?: Zombie) {
     if (b.hp <= 0) return;
+    if (this.braced > 0) n *= BRACE.takes;
     if (b.kind === 'wall') n *= 1 - 0.12 * this.perk('fences'); if (b.kind === 'core') n *= 1 - 0.08 * this.perk('house');
     if (z) { const did = Math.min(n, b.hp); this.harm[z.kind] = (this.harm[z.kind] ?? 0) + did; if (b.kind === 'core') this.breach[z.side ?? 0] += did; }
     b.hp = Math.max(0, b.hp - n);
@@ -929,6 +949,7 @@ export class Game {
     if (z.hp <= 0) return;
     if (by === 'turret' && this.has(z, 'plated')) n *= PLATED_TAKES;
     if (this.floods.some(f => Math.hypot(f.x - z.x, f.y - z.y) < FLOOD.range)) n *= FLOOD.more;
+    if (this.smell > 0) n *= SMELL.more;
     if (by) { const name = by in PEOPLE ? PEOPLE[by as Who].name : BUILDINGS[by as Kind].name, t = this.tally.get(name) ?? { dealt: 0, kills: 0 }; t.dealt += Math.min(n, z.hp); if (n >= z.hp) t.kills++; this.tally.set(name, t); }
     z.hp -= n; z.hurt = 0.15;
     this.events.push({ t: 'hit', x: z.x, y: z.y });
@@ -937,6 +958,7 @@ export class Game {
     if (by && by in PEOPLE) this.crew.find(c => c.id === by)!.kills++;
     this.events.push({ t: 'die', id: z.id, x: z.x, y: z.y, kind: z.kind });
     if (z.lamp && z.told) { for (const c of this.guard) c.charge = Math.min(1, c.charge + LANTERN.charge); const n = lanternGold(this.day); this.stash.gold += n; this.events.push({ t: 'gold', x: z.x, y: z.y, n }); }
+    if (this.shine > 0) { const n = 1 + Math.floor(this.day / 25); this.stash.gold += n; this.events.push({ t: 'gold', x: z.x, y: z.y, n }); }
     if (z.kind !== 'bloater') return;
     this.events.push({ t: 'boom', x: z.x, y: z.y, r: BURST_RANGE });
     for (const b of this.buildings) if (!this.report && !isFlat(b.kind) && this.gap(z, b) < BURST_RANGE) this.smash(b, this.hard(z), z);
@@ -947,8 +969,61 @@ export class Game {
   private join(id: Who) {
     const p = PEOPLE[id], w: Weapon = { id: this.nextId++, model: p.gun, stars: 1 }, home = this.roof(), level = Math.max(1, Math.min(MAX_SKILL, 1 + Math.floor(this.day / 7)));
     this.weapons.push(w);
-    this.crew.push({ id, level, xp: 0, gun: w.id, home: home.id, post: home.id, job: null, hungry: false, hurt: 0, loaded: true, ...this.center(home), go: null, t: 0, charge: 0, idle: 0, kills: 0, told: false, aim: 0.8 });
+    (this.crew.length < this.spaces ? this.crew : this.resting).push({ id, level, xp: 0, gun: w.id, home: home.id, post: home.id, job: null, hungry: false, hurt: 0, loaded: true, ...this.center(home), go: null, t: 0, charge: 0, idle: 0, kills: 0, told: false, aim: 0.8, ate: this.day });
   }
+  // ---------------------------------------------------------------- who is in the base today
+
+  /** Bases from before there was a limit can have more than a team. Whoever is not busy goes to rest, the least use first. */
+  private trim() {
+    const spare = this.crew.filter(c => !c.job).sort((a, b) => +!!b.hurt - +!!a.hurt || this.hits(a) - this.hits(b));
+    const was = this.crew.length;
+    for (const c of spare) if (this.crew.length > TEAM) this.lie(c);
+    const n = was - this.crew.length;
+    if (n) this.toast(`${n} ${n === 1 ? 'person has' : 'people have'} gone to rest. Tap the people count to choose your ${TEAM}`);
+  }
+  private lie(c: Survivor) { this.crew.splice(this.crew.indexOf(c), 1); this.resting.push(c); Object.assign(c, { job: null, go: null, told: false, hungry: false, loaded: true, post: c.home }); delete c.watch; }
+  /** Why somebody cannot go and rest, or come in, or null if they can. */
+  teamProblem(c: Survivor): string | null {
+    if (this.dark) return 'Wait for the morning';
+    if (this.resting.includes(c)) return this.crew.length >= this.spaces ? this.spaces < TEAM ? 'Build a shack to have more people in the base' : `${TEAM} is the most for one day` : null;
+    return c.job ? `${PEOPLE[c.id].name} is busy` : this.crew.length < 2 ? 'Somebody has to stay' : null;
+  }
+  standDown(c: Survivor) { const why = this.teamProblem(c); if (why || !this.crew.includes(c)) return this.refuse(why ?? 'Already resting'); this.lie(c); this.events.push({ t: 'build' }); return true; }
+  callIn(c: Survivor) {
+    const why = this.teamProblem(c); if (why || !this.resting.includes(c)) return this.refuse(why ?? 'Already here');
+    this.resting.splice(this.resting.indexOf(c), 1); this.crew.push(c); this.wake(c); this.events.push({ t: 'build' }); return true;
+  }
+  /** Sets somebody up for the day, on their old roof if there is still room. */
+  private wake(c: Survivor) {
+    const b = this.buildings.find(b => b.kind === 'bunk' && this.works(b)) ?? this.core, h = this.buildings.find(b => b.id === c.home);
+    Object.assign(c, this.center(b)); c.post = -1;
+    if (h && this.hasRoom(h)) this.run(c, h.id); else this.settle(c);
+    if (!this.morning && c.ate !== this.day) this.eat(c);
+  }
+  /** One goes to rest and the other takes their place. */
+  swap(out: Survivor, into: Survivor) {
+    if (!this.crew.includes(out) || !this.resting.includes(into)) return false;
+    if (this.dark) return this.refuse('Wait for the morning');
+    if (out.job) return this.refuse(`${PEOPLE[out.id].name} is busy`);
+    const at = this.crew.indexOf(out);
+    this.lie(out); this.resting.splice(this.resting.indexOf(into), 1); this.crew.splice(at, 0, into);
+    into.home = out.home; this.wake(into); this.events.push({ t: 'build' });
+    return true;
+  }
+  /** How much use somebody would be against what is coming tonight. */
+  worth(c: Survivor) {
+    const h = this.horde(), cls = this.classOf(c), fit = ZKINDS.reduce((a, k) => a + (WEAK[k].includes(cls) ? h[k] : 0), 0) / Math.max(1, h.total), w = CLASSES[cls];
+    return c.hurt ? 0 : punch(this.gun(c)) * w.targets ** 0.5 * (w.splash ? 1.8 : 1) / w.every * w.range ** 0.5 * 1.1 ** (c.level - 1) * (1 + 0.08 * this.stat(c, 'weapons')) * (1 + (SUITS - 1) * fit) * (c.level >= POWER_LEVEL ? 1.25 : 1);
+  }
+  /** Fills the team with whoever is best for tonight. Anyone who is busy stays. */
+  pickTeam() {
+    if (this.dark) return this.refuse('Wait for the morning');
+    const by = (a: Survivor, b: Survivor) => this.worth(b) - this.worth(a); let n = 0;
+    while (this.resting.length && this.crew.length < this.spaces) { this.callIn([...this.resting].sort(by)[0]); n++; }
+    for (;;) { const worst = this.crew.filter(c => !c.job).sort(by).at(-1), best = [...this.resting].sort(by)[0]; if (!worst || !best || this.worth(best) <= this.worth(worst) * 1.001 || !this.swap(worst, best)) break; n++; }
+    return n > 0;
+  }
+
   private learn(c: Survivor, n: number) { c.xp = Math.min(xpNeeds(c.level), c.xp + n); }
   canLevel(c: Survivor) { return !this.dark && c.level < MAX_SKILL && c.xp >= xpNeeds(c.level); }
   levelUp(c: Survivor) {
@@ -1010,7 +1085,7 @@ export class Game {
   private far(c: Survivor) { return CLASSES[this.classOf(c)].range * (1 + 0.03 * this.stat(c, 'eyesight')) * (this.weather === 'fog' || this.weather === 'storm' ? 0.85 : 1); }
   reach(c: Survivor) { const b = this.under(c); return this.far(c) * (b.kind === 'tower' ? seesFurther(b.level) : 1); }
   /** How hard somebody hits, before their weapon counts. */
-  private might(c: Survivor) { return 1.1 ** (c.level - 1) * (1 + 0.05 * this.perk('aim')) * (1 + 0.08 * this.stat(c, 'weapons')) * (c.hungry ? 0.6 : 1) * (c.loaded ? 1 : 0.3); }
+  private might(c: Survivor) { return 1.1 ** (c.level - 1) * (1 + 0.05 * this.perk('aim')) * this.helped.fight * (1 + 0.08 * this.stat(c, 'weapons')) * (c.hungry ? 0.6 : 1) * (c.loaded ? 1 : 0.3); }
   hits(c: Survivor) { return punch(this.gun(c)) * this.might(c); }
   private sky(look: string) { return look === 'fire' && this.weather === 'rain' ? 0.5 : look === 'arc' && (this.weather === 'rain' || this.weather === 'storm') ? this.weather === 'storm' ? 1.6 : 1.3 : 1; }
 
@@ -1023,7 +1098,7 @@ export class Game {
       if (g.k === 1) c.go = null;
     }
     if (!this.dark) return;
-    this.encore = Math.max(0, this.encore - dt);
+    for (const k of ['encore', 'smell', 'braced', 'wound', 'shine'] as const) this[k] = Math.max(0, this[k] - dt);
     const marked = this.marked;
     for (const c of this.guard) {
       const p = PEOPLE[c.id], w = CLASSES[this.classOf(c)];
@@ -1055,7 +1130,8 @@ export class Game {
     for (const b of this.buildings) if (b.kind === 'keg' && b.hp > 0 && live.filter(z => Math.hypot(z.x - b.x - 0.5, z.y - b.y - 0.5) < this.kegReach).length >= 5) this.light(b);
     for (const c of this.guard) {
       const close = live.filter(z => Math.hypot(z.x - c.x, z.y - c.y) < 9).length, worst = Math.min(...this.buildings.filter(b => b.hp > 0).map(b => b.hp / maxHp(b.kind, b.level)));
-      const p = PEOPLE[c.id].power, worth = p === 'mend' ? worst < 0.6 : p === 'stomp' ? live.filter(z => Math.hypot(z.x - c.x, z.y - c.y) < 5).length >= 3 : close >= 5 || live.some(z => z.kind === 'boss') && close > 0;
+      const p = PEOPLE[c.id].power, fences = this.buildings.filter(b => b.kind === 'wall'), worth = p === 'mend' || p === 'patch' ? worst < 0.6 : p === 'bricks' ? fences.filter(b => b.hp < maxHp('wall', b.level) * 0.3).length >= 3 : p === 'brace' ? worst < 0.85 && live.length >= 5
+        : p === 'express' ? close >= 3 && this.guard.filter(o => o !== c && o.level >= POWER_LEVEL && o.charge < 0.67).length >= Math.min(3, this.guard.length - 1) : p === 'vanish' ? live.filter(z => z.kind !== 'boss' && Math.hypot(z.x - SIZE / 2, z.y - SIZE / 2) < 8).length >= 4 : p === 'overwind' ? close >= 5 && this.buildings.some(b => isGun(b.kind) && this.works(b)) : p === 'stomp' ? live.filter(z => Math.hypot(z.x - c.x, z.y - c.y) < 5).length >= 3 : close >= 5 || live.some(z => z.kind === 'boss') && close > 0;
       if (worth && this.ready(c)) this.use(c);
       if (c.told || c.go || c.idle < 1.2) continue;
       const far = this.far(c);
@@ -1087,6 +1163,30 @@ export class Game {
     if (p === 'chill') for (const z of live) z.cold = CHILL;
     if (p === 'encore') this.encore = ENCORE;
     if (p === 'mend') { for (const b of this.buildings) if (b.hp > 0) b.hp = Math.min(maxHp(b.kind, b.level), b.hp + maxHp(b.kind, b.level) / 4); this.events.push({ t: 'heal' }); }
+    const core = this.center(this.core), nearest = (n: number, ok = (_: Zombie) => true) => live.filter(ok).sort((a, b) => Math.hypot(a.x - core.x, a.y - core.y) - Math.hypot(b.x - core.x, b.y - core.y)).slice(0, n);
+    if (p === 'express') for (const o of this.guard) if (o !== c) o.charge = Math.min(1, o.charge + 1 / 3);
+    if (p === 'hush') for (const z of live) z.caught = Math.max(z.caught ?? 0, z.kind === 'boss' ? 1 : HUSH);
+    if (p === 'bricks') {
+      // Never on top of a zombie, which would be stuck in it.
+      const down = this.buildings.filter(b => b.kind === 'wall' && b.hp <= 0 && !live.some(z => Math.abs(z.x - b.x - 0.5) < 1.1 && Math.abs(z.y - b.y - 0.5) < 1.1)).slice(0, 10);
+      for (const b of this.buildings) if (b.kind === 'wall' && (b.hp > 0 || down.includes(b))) b.hp = maxHp('wall', b.level);
+      if (down.length) this.changed();
+      this.events.push({ t: 'heal' });
+    }
+    if (p === 'patch') {
+      const b = this.buildings.filter(b => b.hp > 0 && b.level > 0 && !isLine(b.kind)).sort((a, b) => a.hp / maxHp(a.kind, a.level) - b.hp / maxHp(b.kind, b.level))[0];
+      if (b) { const m = maxHp(b.kind, b.level); b.hp = Math.min(m, b.hp + (b.kind === 'core' ? m / 3 : m)); this.events.push({ t: 'levelup', ...this.center(b) }, { t: 'heal' }); }
+    }
+    if (p === 'binday') { this.smell = SMELL.time; this.events.push({ t: 'boom', x: c.x, y: c.y, r: 3 }); }
+    if (p === 'rounds') for (const z of nearest(3)) { shot(z, 'heavy'); this.blast(z.x, z.y, 1.8, 50 * n, c.id); }
+    if (p === 'brace') { this.braced = BRACE.time; this.events.push({ t: 'heal' }); }
+    if (p === 'beam') { const z = this.crowd(live, 2), a = Math.atan2(z.y - c.y, z.x - c.x); for (const o of live) { const dx = o.x - c.x, dy = o.y - c.y; if (dx * Math.cos(a) + dy * Math.sin(a) > 0 && Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) < 1.3) { shot(o, 'fire'); this.damage(o, 70 * n, c.id); } } }
+    if (p === 'overwind') { this.wound = WOUND.time; for (const b of this.buildings) { if (b.kind === 'mine') b.hp = maxHp('mine', b.level); if (b.kind === 'snare') b.t = 0; } this.version++; this.events.push({ t: 'heal' }); }
+    if (p === 'strafe') { const z = this.crowd(live, 2.5), a = this.rng.range(0, Math.PI), at = { x: z.x, y: z.y }; for (let i = -3.5; i < 4; i++) this.blast(at.x + Math.cos(a) * i * 1.5, at.y + Math.sin(a) * i * 1.5, 1.7, 40 * n, c.id); }
+    if (p === 'oven') { const z = this.crowd(live, 2.6); shot(z, 'fire'); this.fires.push({ x: z.x, y: z.y, r: 2.6, left: 6, t: 0, hurt: 9 * n * (this.weather === 'rain' ? 0.5 : 1), by: c.id }); this.events.push({ t: 'boom', x: z.x, y: z.y, r: 1.2 }); }
+    if (p === 'net') { const z = this.crowd(live, 3); shot(z, 'heavy'); for (const o of live) if (Math.hypot(o.x - z.x, o.y - z.y) < 3) { o.caught = Math.max(o.caught ?? 0, o.kind === 'boss' ? 1 : NET); this.damage(o, 22 * n, c.id); } }
+    if (p === 'vanish') for (const z of nearest(5, z => z.kind !== 'boss')) { this.events.push({ t: 'boom', x: z.x, y: z.y, r: 0.8 }); const e = this.edge(z.side ?? 0, z.kind); z.x = e.x; z.y = e.y; delete z.leap; delete z.caught; z.still = z.wind = 0; }
+    if (p === 'shine') this.shine = SHINE;
     if (p === 'stomp') {
       this.events.push({ t: 'boom', x: c.x, y: c.y, r: 5 });
       for (const z of live) if (dist(z) < 5.5) {
@@ -1111,7 +1211,7 @@ export class Game {
         for (const o of this.buildings) { const c = this.center(o), h = o.hp / maxHp(o.kind, o.level); if (h > 0 && h < k && Math.hypot(c.x - x, c.y - y) < MEND.range) { k = h; worst = o; } }
         if (worst) worst.hp = Math.min(maxHp(worst.kind, worst.level), worst.hp + MEND.heal * power(b.level) * dt);
       }
-      if (!isGun(b.kind) || (b.t -= this.encore > 0 ? dt * 2 : dt) > 0) continue;
+      if (!isGun(b.kind) || (b.t -= dt * Math.max(this.encore > 0 ? 2 : 1, this.wound > 0 ? WOUND.fast : 1)) > 0) continue;
       const g = GUNS[b.kind], dist = (z: Zombie) => Math.hypot(z.x - x, z.y - y);
       const near = this.aimed(this.zombies.filter(z => z.hp > 0 && dist(z) < g.range).sort((a, c) => dist(a) - dist(c)));
       if (!near.length) { b.t = 0.1; continue; }

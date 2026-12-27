@@ -22,6 +22,8 @@ export function room(g: Game, kind: Kind) {
 const LIKES = ['aim', 'guns', 'house', 'powers', 'fences', 'hands', 'garden', 'maps', 'kegs', 'gold'];
 export function manage(g: Game) {
   if (g.gift.length) g.choose([...g.gift].sort((a, b) => LIKES.indexOf(a) - LIKES.indexOf(b))[0]);
+  g.pickTeam();
+  for (const c of g.everyone) if (g.canLevel(c)) g.levelUp(c);
   for (const c of g.crew) {
     if (g.canLevel(c)) g.levelUp(c);
     const spare = g.weapons.filter(w => !g.holder(w)).sort((a, b) => punch(b) - punch(a))[0];
@@ -37,8 +39,8 @@ export function assign(g: Game, upgrades = true, trips = true) {
     const c = best(g.free, c => g.stat(c, 'crafting')); if (!c) return false;
     const wreck = g.buildings.find(b => b.hp <= 0 && !b.doing); if (wreck) return g.fix(wreck, c);
     if (!upgrades) return false;
-    const needBeds = g.crew.length >= g.beds;
-    const order: Kind[] = [...(needBeds ? ['shelter', 'bunker'] as Kind[] : []), 'radio', 'tower', ...(g.appetite > g.storage * 0.6 || g.needsAmmo > g.storage * 0.6 ? ['store'] as Kind[] : []), 'farm', 'press', 'turret', 'bunker', 'store', 'mortar', 'arc', 'sniper', 'flamer', 'rocket', 'mender', 'shelter'];
+    const needBeds = g.everyone.length >= g.beds;
+    const order: Kind[] = [...(needBeds ? [...(g.spaces < 8 ? ['shelter', 'bunker'] : ['bunk']), 'shelter', 'bunk'] as Kind[] : []), 'radio', 'tower', ...(g.appetite > g.storage * 0.6 || g.needsAmmo > g.storage * 0.6 ? ['store'] as Kind[] : []), 'farm', 'press', 'turret', 'bunker', 'store', 'mortar', 'arc', 'sniper', 'flamer', 'rocket', 'mender', 'shelter'];
     // Hopeless without space, so somebody clears the nearest tree or rock now and then.
     const near = g.wild.filter(w => !w.total).sort((a, b) => Math.hypot(a.x - 22, a.y - 22) - Math.hypot(b.x - 22, b.y - 22))[0];
     if (near && (g.hoursLeft < 2 || order.some(k => !g.buildProblem(k) && !room(g, k)))) return g.clear(near, c);
@@ -96,7 +98,7 @@ export function playAll(seed: number, to = 50, upgrades = true, most = 40, mood:
     for (let i = 0; i < 9000 && g.dark; i++) { if (g.zombies.length > 7 && i % 60 === 0) { const z = g.zombies[0]; g.toss('grenade', z.x, z.y) || g.toss('molotov', z.x, z.y); } if (taps && i % 20 === 0) { const z = g.zombies.find(z => z.lamp && !z.told && Math.hypot(z.x - 22.5, z.y - 22.5) < 13); if (z) g.tapLantern(z); } run(); }
     const r = g.report!; if (!r.held) losses.push(day);
     const s = g.stash;
-    log.push(`${String(day).padStart(2)} ${r.held ? 'held' : 'LOST'} hq${g.hq} ${g.crew.length} people lvl ${(g.crew.reduce((a, c) => a + c.level, 0) / g.crew.length).toFixed(1)} rank ${g.rank} lost ${r.lost} hungry ${fed} ammo ${had} | wood ${s.wood} stone ${s.stone} metal ${s.metal} parts ${s.parts} food ${s.food}/${g.storage} | ${Math.round(seconds / 60)} min ${r.best.map(b => b.name + ' ' + Math.round(b.share * 100)).join(', ')}`);
+    log.push(`${String(day).padStart(2)} ${r.held ? 'held' : 'LOST'} hq${g.hq} ${g.crew.length}+${g.resting.length} people lvl ${(g.crew.reduce((a, c) => a + c.level, 0) / g.crew.length).toFixed(1)} rank ${g.rank} lost ${r.lost} hungry ${fed} ammo ${had} | wood ${s.wood} stone ${s.stone} metal ${s.metal} parts ${s.parts} food ${s.food}/${g.storage} | ${Math.round(seconds / 60)} min ${r.best.map(b => b.name + ' ' + Math.round(b.share * 100)).join(', ')}`);
   }
   return { days: g.record, losses, seconds, game: g, log };
 }
