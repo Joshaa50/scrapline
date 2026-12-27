@@ -1,12 +1,12 @@
 // Everything drawn over the 3D view: the supplies, the day bar, the survivor cards and all the pages.
 import {
   BUILDINGS, CHECKPOINT, DAY, ITEMS, ITEM_KEYS, LAST_NIGHT, MISSIONS, OMENS, SCOUTS, MOODS, MOOD_KEYS, PERKS, PERK_MOST, RARITY, TABS, TOSSES, TOSS_KEYS, WAVES, WEAK, WEATHER, WILD, ZKINDS, ZOMBIES,
-  byTab, chapterOf, checkpointFor, isBossNight, isFlat, isLine, isQuick, maxHp, rankNeeds, topLevel, upgradeCost,
+  byTab, chapterOf, checkpointFor, isBossNight, isFlat, isLine, isQuick, maxHp, rankNeeds, nursing, sickBeds, topLevel, upgradeCost,
 } from './sim/data.ts';
 import type { Bag, Item, Kind, Mood, Perk, Scout, Tab, Toss, ZKind } from './sim/data.ts';
 import { BEDS, CLASSES, MAX_SKILL, MAX_STARS, MODELS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, STATS, STAT_KEYS, punch, scrapValue, starCost, xpNeeds } from './sim/crew.ts';
 import type { Class, Survivor, Weapon, Who } from './sim/crew.ts';
-import { hours } from './sim/game.ts';
+import { hours, listing } from './sim/game.ts';
 import type { Building, Card, Game, Mission, SaveData, Wild } from './sim/game.ts';
 import type { Risk, Why } from './sim/forecast.ts';
 import type { Editor } from './sim/edit.ts';
@@ -18,6 +18,7 @@ const pct = (n: number) => `${Math.round(Math.max(0, Math.min(1, n)) * 100)}%`;
 import type { Pictures } from './view/models.ts';
 let pics: Pictures | null = null;
 export const setPictures = (p: Pictures) => { pics = p; };
+const daysOff = (g: Game, c: Survivor) => { const n = g.healing(c); return `${n} day${n > 1 ? 's' : ''}`; };
 const face = (id: Who) => `<img src="${pics?.faces[id] ?? ''}" alt="" draggable="false">`;
 const gunPic = (c: Class) => `<img class="gun" src="${pics?.guns[c] ?? ''}" alt="" draggable="false">`;
 const housePic = (k: Kind, level: number) => `<img src="${pics?.building(k, level) ?? ''}" alt="" draggable="false">`;
@@ -54,6 +55,7 @@ const ART: Record<string, string> = {
   undo: '<path d="M8 4L3 9l5 5M3.500 9H14a6 6 0 010 12H9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>', redo: '<path d="M16 4l5 5-5 5M20.500 9H10a6 6 0 000 12h5" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   plan: '<path d="M12 1l3.500 4h-7zM12 23l3.500-4h-7zM1 12l4-3.500v7zM23 12l-4-3.500v7z" fill="#fff"/><rect x="7.500" y="7.500" width="9" height="9" rx="2" fill="#ffc83a"/>', box: '<path d="M3 10h18v10a2 2 0 01-2 2H5a2 2 0 01-2-2z" fill="#c4884a"/><path d="M12 1v9M8 6.500l4 4 4-4" stroke="#fff" stroke-width="2.600" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   turn: '<path d="M19 12a7 7 0 11-3-5.7" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M20 2v8h-8z" fill="#fff"/>', row: '<path d="M2 20V9l3-4 3 4v11zM9 20V9l3-4 3 4v11zM16 20V9l3-4 3 4v11z" fill="#fff"/>', stop: '<rect x="5" y="5" width="14" height="14" rx="3" fill="#fff"/>', bolt: '<path d="M14 1L4 14h6l-1 9 11-14h-7z" fill="#ffe45a"/>',
+  plaster: '<g transform="rotate(-38 12 12)"><rect x="1.5" y="7.5" width="21" height="9" rx="4.5" fill="#f6c89a" stroke="#8a4a2a" stroke-width="1.3"/><rect x="8" y="7.5" width="8" height="9" fill="#ffe9cc"/><g fill="#c8885a"><circle cx="10.5" cy="10.6" r=".9"/><circle cx="13.5" cy="10.6" r=".9"/><circle cx="10.5" cy="13.4" r=".9"/><circle cx="13.5" cy="13.4" r=".9"/></g></g>',
   bed: '<path d="M2 6v13M2 15h20v4M22 15v-3a3 3 0 00-3-3h-9v6" stroke="#fff" stroke-width="2.4" fill="none"/><circle cx="6" cy="11" r="2" fill="#fff"/>',
 };
 /** A little model once it has been drawn, and a flat picture until then or for plain signs. */
@@ -109,6 +111,7 @@ const GOALS: Goal[] = [
   { title: 'Set a trap', text: 'Under Defences, put a powder keg where zombies come in. Tap it at night to set it off.', kind: 'keg', done: g => has(g, 'keg') || g.day > 8 },
   { title: 'Rescue somebody', text: 'Look for a voice on the radio in your missions.', out: true, done: g => g.everyone.length > 2 },
   { title: 'Build a bunkhouse', text: 'Beds for four more. Eight work each day, and the rest sleep there.', kind: 'bunk', done: g => has(g, 'bunk') || g.everyone.length < 5 || g.beds > g.everyone.length },
+  { title: 'Look after the hurt', text: 'Build a sickbay. Anyone hurt in the night gets better sooner there.', kind: 'sickbay', done: g => has(g, 'sickbay') || !g.limit('sickbay') || !g.everyone.some(c => c.hurt) },
   { title: 'Improve the main house', text: 'Tap it, then Upgrade. Everything else depends on its level.', done: g => g.hq > 1 },
   { title: 'Keep the ammo coming', text: 'Build an ammo bench. Everyone needs ammo every night.', kind: 'press', done: g => has(g, 'press') || g.day > 12 },
   { title: 'Play them some music', text: 'Zombies go for a jukebox first. Put one where your people can shoot, with traps in front.', kind: 'juke', done: g => has(g, 'juke') || g.day > 14 },
@@ -130,7 +133,7 @@ function cardsHtml(g: Game, ui: Ui) {
     const p = PEOPLE[c.id], cls = MODELS[g.gun(c).model].cls, ready = g.dark && g.ready(c), job = c.job && !g.dark ? c.job : null;
     const b = job?.how === 'build' ? g.buildings.find(b => b.id === job.id) : null, m = job?.how === 'mission' ? g.missions.find(m => m.id === job.id) : null;
     const left = job ? g.away(c) ? 'Dawn' : hours(g.hoursOf(c)) : '';
-    const under = job ? `<small>${icon(b ? 'hammer' : m ? 'list' : 'axe')}${left}</small>` : c.hurt && !g.dark ? `<small>${icon('bed')}Resting</small>` : g.dark && c.go ? '<small>Running</small>' : `<small>${p.name}</small>`;
+    const under = job ? `<small>${icon(b ? 'hammer' : m ? 'list' : 'axe')}${left}</small>` : c.hurt && !g.dark ? `<small>${icon('plaster')}${daysOff(g, c)}</small>` : g.dark && c.go ? '<small>Running</small>' : `<small>${p.name}</small>`;
     return `<div class="card${ui.who === c ? ' on' : ''}${job || c.hurt && !g.dark ? ' busy' : ''}${ready ? ' ready' : ''}"><button data-card="${c.id}" title="${p.name}${g.dark ? '' : ', tap for their page or drag to a roof'}"><span class="wpn">${gunPic(cls)}</span>${face(c.id)}${ready || g.canLevel(c) ? '' : `<em class="lv">${c.level}</em>`}${under}${g.dark && c.level >= POWER_LEVEL ? `<i class="charge" style="width:${pct(c.charge)}"></i>` : ''}</button>${ready ? `<button class="power" data-power="${c.id}" title="${POWERS[p.power].name}">${icon('star')}${i < 10 ? `<kbd>${(i + 1) % 10}</kbd>` : ''}</button>` : g.canLevel(c) ? `<button class="up" data-person="${c.id}" title="Ready to level up">▲</button>` : ''}</div>`;
   }).join('');
 }
@@ -252,13 +255,18 @@ function cardHtml(c: Card, i: number) {
   const name = c.what === 'weapon' ? MODELS[c.model!].name : c.what in TOSSES ? TOSSES[c.what as Toss].name : ITEMS[c.what as Item].name;
   return `<div class="loot r${c.rarity}" style="animation-delay:${0.25 + i * 0.16}s"><small>${RARITY[c.rarity]}</small>${c.what === 'weapon' ? gunPic(MODELS[c.model!].cls) : icon(c.what)}<b>${c.what === 'weapon' ? name : `+${c.n}`}</b>${c.what === 'weapon' ? '' : `<span>${name}</span>`}</div>`;
 }
+/** Who fell in the night, and how long they need. */
+const hurtNote = (g: Game) => {
+  const who = g.report!.hurt.map(id => g.everyone.find(c => c.id === id)).filter(c => !!c), off = who.filter(c => c.hurt), names = (l: Survivor[]) => listing(l.map(c => PEOPLE[c.id].name)), n = Math.max(0, ...off.map(c => g.healing(c))), sick = g.buildings.some(b => b.kind === 'sickbay' && g.works(b));
+  return !who.length ? '' : `<p class="note fell">${who.slice(0, 5).map(c => face(c.id)).join('')}<span>${off.length ? `${names(off)} ${off.length > 1 ? 'were' : 'was'} hurt, and ${off.length > 1 ? 'rest' : 'rests'} for ${n} day${n > 1 ? 's' : ''}.${sick ? ' The sickbay is helping.' : g.limit('sickbay') ? ' A sickbay would speed that up.' : ''}` : `${names(who)} ${who.length > 1 ? 'were' : 'was'} hurt, and the sickbay has them back on their feet.`}</span></p>`;
+};
 export function reportHtml(g: Game) {
   const r = g.report!;
   if (!r.held) return `<div class="dawn lost"><h2 class="ribbon">The main house fell</h2><div class="paper"><p>You held out until night ${r.day}. Everything you built is still yours.</p>
 <div class="tally"><span>${icon('skull')}<b>${r.kills}</b><small>zombies</small></span><span>${icon('star')}<b>+${r.xp}</b><small>experience</small></span><div class="culprit"><div class="mug">${foePic(r.worst)}</div><p><b>They broke in from the ${EDGE[r.from]}.</b><br>The most damage came from the ${r.worst === 'boss' ? 'boss' : `${ZOMBIES[r.worst].name}s`}.</p></div></div>
-<p class="tipbox"><b>Tip:</b> ${r.tip}</p><div class="end"><button class="go" data-do="next">Back to day ${r.back}</button></div></div></div>`;
+<p class="tipbox"><b>Tip:</b> ${r.tip}</p>${hurtNote(g)}<div class="end"><button class="go" data-do="next">Back to day ${r.back}</button></div></div></div>`;
   return `<div class="dawn won"><h2 class="ribbon">Night ${r.day} survived</h2><div class="paper"><div class="tally"><span>${icon('skull')}<b>${r.kills}</b><small>zombies</small></span><span>${icon('star')}<b>+${r.xp}</b><small>experience</small></span><span>${icon('hammer')}<b>${r.lost}</b><small>wrecked</small></span><div class="rankup"><em>${r.rank}</em><div><b>${r.ranked ? 'You reached a new rank!' : 'Rank'}</b><span class="xp"><i style="width:${pct(g.xp / rankNeeds(g.rank))}"></i><u>${g.xp}/${rankNeeds(g.rank)}</u></span></div></div></div>
-<div class="cards">${r.cards.map(cardHtml).join('')}</div>${r.crate ? `<p class="note">${icon('crate')} Checkpoint reached. The crate is in there too.</p>` : ''}${r.best.length ? `<p class="note">${r.best.map(b => `${b.name} did ${Math.round(b.share * 100)}%`).join(', ')} of the damage.</p>` : ''}${r.lost ? `<p class="note bad">${r.lost} ${r.lost === 1 ? 'building was wrecked and needs' : 'buildings were wrecked and need'} rebuilding.</p>` : ''}
+<div class="cards">${r.cards.map(cardHtml).join('')}</div>${r.crate ? `<p class="note">${icon('crate')} Checkpoint reached. The crate is in there too.</p>` : ''}${hurtNote(g)}${r.best.length && !r.hurt.length ? `<p class="note">${r.best.map(b => `${b.name} did ${Math.round(b.share * 100)}%`).join(', ')} of the damage.</p>` : ''}${r.lost ? `<p class="note bad">${r.lost} ${r.lost === 1 ? 'building was wrecked and needs' : 'buildings were wrecked and need'} rebuilding.</p>` : ''}
 ${r.day === LAST_NIGHT ? '<p class="note"><b>You survived all 50 nights.</b> The nights go on for as long as you do.</p>' : ''}<div class="end">${MORE}<button class="go" data-do="next">Continue</button></div></div></div>`;
 }
 /** The card before each day: the weather, the way to the next checkpoint, and breakfast. */
@@ -325,6 +333,7 @@ export function workHtml(g: Game, w: Work, who: Survivor | null) {
   const b = w.b, fix = !!b && b.hp <= 0, to = b ? b.level + (fix ? 0 : 1) : 1, d = BUILDINGS[w.kind], cost = fix ? {} : b ? upgradeCost(w.kind, b.level) : d.cost, need = who ? g.takes(who, b, w.kind, to) : 0;
   const gains: string[] = [`${icon('heart')} Health ${b && !fix ? `${maxHp(w.kind, b.level)} <em>+${maxHp(w.kind, to) - maxHp(w.kind, b.level)}</em>` : maxHp(w.kind, to)}`];
   if (ROOFS[w.kind]) gains.push(`${icon('people')} Room for ${ROOFS[w.kind]} to stand`);
+  if (w.kind === 'sickbay') gains.push(`${icon('plaster')} Looks after ${sickBeds(to)}`, `${icon('clock')} They heal ${nursing(to) + 1} times as fast`);
   if (BEDS[w.kind]) gains.push(`${icon('bed')} Beds for ${BEDS[w.kind]}`);
   return board(`${fix ? 'Rebuild' : b ? 'Upgrade' : 'Build'}: ${d.name}${b && !fix ? ` ${to}` : ''}`, `<div class="task"><div class="parch"><div class="works"><div class="pad">${housePic(w.kind, Math.max(1, to))}</div><div>${gains.map(t => `<p>${t}</p>`).join('')}</div></div><p>${d.hint}</p>${who && need > g.hoursLeft ? '<p class="late">It will not be finished today. They carry on tomorrow.</p>' : ''}<div class="end">${fix ? '' : costHtml(cost, g.stash)}<button class="go" data-do="work"${who && (fix || g.affordable(cost)) ? '' : ' disabled'}>${fix ? 'Rebuild' : b ? 'Upgrade' : 'Build'} ${who ? `${icon('clock')}${hours(need)}` : ''}</button></div></div>
 <div class="helpers"><h3>Who does it? <small>The number is their crafting skill.</small></h3>${pickRow(g, 'crafting', who ? [who] : [])}</div></div>`, true, 'broad');
@@ -340,7 +349,7 @@ ${STAT_KEYS.map(k => `<p class="stat" title="${STATS[k].hint}"><span>${STATS[k].
 /** Who is in the base today, and who is resting. Picking one from each side swaps them. */
 export function teamHtml(g: Game, sel: Survivor | null) {
   const rests = !!sel && g.resting.includes(sel), why = sel && g.teamProblem(sel), full = g.crew.length >= g.spaces;
-  const one = (c: Survivor) => `<button data-team="${c.id}" class="r${PEOPLE[c.id].rarity}${sel === c ? ' on' : ''}${c.job || c.hurt ? ' busy' : ''}${sel && sel !== c && g.crew.includes(c) === rests && !c.job && !sel.job ? ' swap' : ''}"><span class="wpn">${gunPic(MODELS[g.gun(c).model].cls)}</span>${face(c.id)}<em class="lv">${c.level}</em><b>${PEOPLE[c.id].name}</b><small>${c.job ? 'Busy' : c.hurt ? 'Hurt' : POWERS[PEOPLE[c.id].power].name}</small></button>`;
+  const one = (c: Survivor) => `<button data-team="${c.id}" class="r${PEOPLE[c.id].rarity}${sel === c ? ' on' : ''}${c.job || c.hurt ? ' busy' : ''}${sel && sel !== c && g.crew.includes(c) === rests && !c.job && !sel.job ? ' swap' : ''}"><span class="wpn">${gunPic(MODELS[g.gun(c).model].cls)}</span>${face(c.id)}<em class="lv">${c.level}</em><b>${PEOPLE[c.id].name}</b><small>${c.job ? 'Busy' : c.hurt ? `Hurt, ${daysOff(g, c)}` : POWERS[PEOPLE[c.id].power].name}</small></button>`;
   const says = !sel ? `<p>${g.resting.length ? `<b>Everyone resting helps out:</b> +${Math.round((g.helped.fight - 1) * 100)}% damage and +${Math.round((g.helped.work - 1) * 100)}% building speed for the team. ` : ''}Tap one from each side to swap them.</p>` : `<p><b>${PEOPLE[sel.id].name}: ${POWERS[PEOPLE[sel.id].power].name}.</b> ${POWERS[PEOPLE[sel.id].power].hint}</p>`;
   return board('Team', `<div class="roster"><section><h3>In the base today <small>${g.crew.length} of ${g.spaces}</small></h3><div>${g.crew.map(one).join('')}</div></section><section class="abed"><h3>Resting <small>${g.everyone.length} of ${g.beds} beds used</small></h3><div>${g.resting.map(one).join('') || `<p class="note">Nobody. ${g.crew.length >= g.spaces ? 'Build a bunkhouse, and new people can rest here.' : 'Everyone is in the base.'}</p>`}</div></section></div>
 <div class="says">${says}${sel ? `<button data-person="${sel.id}">Their page</button>${rests ? full && !why?.startsWith('Build') ? '<span class="tag">Tap who they replace</span>' : `<button class="go" data-do="callin"${why ? ` aria-disabled="true" data-why="${why}"` : ''}>Bring in</button>` : `<button data-do="rest"${why ? ` aria-disabled="true" data-why="${why}"` : ''}>${icon('bed')} Rest</button>`}` : g.resting.length ? '<button class="go" data-do="bestteam">Pick the best for tonight</button>' : ''}</div>`, true, 'broad');

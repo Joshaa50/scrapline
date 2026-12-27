@@ -358,3 +358,6 @@ footer{left:calc(104px + var(--l));right:calc(104px + var(--r))}.night footer{ri
 /* Zombies that answer how the base is built. */
 .seens{display:flex;gap:8px;justify-content:center;margin-top:8px}.seen{display:flex;align-items:center;gap:10px;flex:0 1 420px;padding:5px 12px 5px 6px;max-width:500px;text-align:left;border-radius:12px;background:#b8301e22}.seen img{flex:none;width:58px;height:58px;object-fit:contain}.saw{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:10px;background:#c8442e;color:#fff;font:800 12px/1.5 Nunito,sans-serif;vertical-align:middle}
 @media(max-height:480px){.seens{margin-top:4px}.seen{gap:6px;padding:2px 10px 2px 4px;font-size:12px;line-height:1.2}.seen img{width:40px;height:40px}.saw{font-size:10.5px;margin-left:6px;padding:0 7px}*:has(>.seens)>.path{margin-top:-10px}*:has(>.seens)>.path+.note{display:none}*:has(>.seens)>.path~p{margin-top:2px}}
+/* Hurt in the night. */
+.fell{display:flex;align-items:center;justify-content:center;gap:4px}.fell img{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#f3dfb4;border:2px solid #c8442e;margin-right:-10px}.fell span{margin-left:14px;text-align:left}
+@media(max-height:480px){.fell img{width:26px;height:26px}}

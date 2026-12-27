@@ -2,7 +2,7 @@ import {
   ARRIVE, BUILDINGS, BURST_RANGE, CARDS, CHAPTERS, CHECKPOINT, DAY, FIX_HOURS, FLOOD, GUNS, HOUR, HOUSE_HOLDS, ITEM_KEYS, JUKE, KEG, LANTERN, LAST_NIGHT, LEAP, LONGEST, MAX_LEVEL, MEND, MINE, MISSIONS, MISSION_KEYS, MOON, MOST_TOSSES, NEXT, PERK_KEYS, PERK_MOST, PLATED_TAKES, PLOT, READY, RARITY,
   SIZE, SKIES, SNARE, SPIKES, SPIT_RANGE, START, STAY_HOME, SUITS, SWARM, TIPS, TOSSES, TRENCH, WAVES, WEAK, WILD, WILD_KINDS, RUSH, ZKINDS, ZOMBIES,
   buildHours, cardSize, chanceOf, chapterOf, checkpointFor, firstLevel, isBossNight, isDecor, isFlat, isGun, isLine, isQuick, isSupply, isTripDay, lanternGold, makes, maxHp, omenOf, power, pressure, rankNeeds, storeHolds, topLevel, unlocksAt, upgradeCost,
-  waveMix, waveSides, waveSize, zombieHp, zombieHurt, DIG, JAM, RATTLE, SCOUTS, SCOUT_KEYS, SCOUT_TWO, SWEEPS, scoutShare } from './data.ts';
+  waveMix, waveSides, waveSize, zombieHp, zombieHurt, DIG, JAM, RATTLE, SCOUTS, SCOUT_KEYS, SCOUT_TWO, SWEEPS, scoutShare, HURT, HURT_LESS, nursing, sickBeds } from './data.ts';
 import type { Bag, Item, Kind, MissionKind, Mood, Omen, Perk, Scout, Toss, Trait, Weather, WildKind, ZKind } from './data.ts';
 import { HELP, TEAM, HUSH, NET, SMELL, BRACE, WOUND, SHINE, BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
 import type { Class, Model, Stat, Survivor, Weapon, Who } from './crew.ts';
@@ -67,7 +67,7 @@ export interface SaveData {
   buildings: Building[]; crew: Survivor[]; weapons: Weapon[]; missions: Mission[]; nextId: number; rank: number; xp: number; kills: number; won: boolean; auto: boolean; crate: number; done: number;
 }
 /** How last night went. Shown once, then cleared. */
-export interface Report { day: number; held: boolean; kills: number; xp: number; rank: number; ranked: boolean; cards: Card[]; crate: boolean; lost: number; /** Who did the most, best first. */ best: { name: string; share: number; kills: number }[]; back: number; /** After a loss: the side they broke in from, the kind that did the most damage, and something to try. */ from: number; worst: ZKind; tip: string }
+export interface Report { day: number; held: boolean; kills: number; xp: number; rank: number; ranked: boolean; cards: Card[]; crate: boolean; lost: number; /** Who did the most, best first. */ best: { name: string; share: number; kills: number }[]; back: number; /** After a loss: the side they broke in from, the kind that did the most damage, and something to try. */ from: number; worst: ZKind; tip: string; /** Who fell tonight. */ hurt: Who[] }
 export interface Outcome { kind: MissionKind; went: Who[]; good: boolean; chance: number; xp: number; cards: Card[]; joined?: Who }
 /** How far round a watched spot counts as being there. */
 export const WATCH = 3;
@@ -157,6 +157,7 @@ export class Game {
   private tally = new Map<string, { dealt: number; kills: number }>();
   private nextId = 1;
   private lost = 0;
+  private fallen: Who[] = [];
   /** Damage done to the base tonight by each kind, and to the main house from each side. */
   private harm: Partial<Record<ZKind, number>> = {};
   private breach = [0, 0, 0, 0];
@@ -406,6 +407,7 @@ export class Game {
     if (b.kind === 'store') return `Room for ${storeHolds(b.level)} more food and ammo`;
     if (b.kind === 'farm') return `Grows ${this.made(b)} food every night`;
     if (b.kind === 'press') return `Makes ${this.made(b)} ammo every night`;
+    if (b.kind === 'sickbay') { const who = this.patients.map(c => PEOPLE[c.id].name); return who.length ? `Looking after ${listing(who)}.` : `Nobody is hurt. Beds for ${sickBeds(b.level)}, who get better ${b.level < 3 ? 'twice' : 'three times'} as fast.`; }
     return BUILDINGS[b.kind].hint;
   }
 
@@ -422,7 +424,12 @@ export class Game {
   craft(c: Survivor) { return (1 + 0.18 * this.stat(c, 'crafting')) * (1 + 0.08 * this.perk('hands')) * this.helped.work * (c.hungry ? 0.5 : 1); }
   takes(c: Survivor, b: Building | null, kind: Kind, to: number) { return (b && b.hp <= 0 ? FIX_HOURS : buildHours(kind, to)) / this.craft(c); }
   builder(b: Building) { return this.crew.find(c => c.job?.how === 'build' && c.job.id === b.id) ?? null; }
-  workProblem(c: Survivor): string | null { const n = PEOPLE[c.id].name; return this.dark ? 'Wait for the morning' : c.hurt ? `${n} is resting today` : c.job ? `${n} is busy` : null; }
+  workProblem(c: Survivor): string | null { const n = PEOPLE[c.id].name; return this.dark ? 'Wait for the morning' : c.hurt ? `${n} is hurt, and can work again ${this.healing(c) > 1 ? `in ${this.healing(c)} days` : 'tomorrow'}` : c.job ? `${n} is busy` : null; }
+  private get sickbay() { return this.buildings.find(b => b.kind === 'sickbay' && this.works(b)) ?? null; }
+  /** Everyone with a bed in the sickbay: whoever is hurt worst first. */
+  get patients() { const b = this.sickbay; return b ? this.everyone.filter(c => c.hurt && !this.away(c)).sort((a, z) => z.hurt - a.hurt).slice(0, sickBeds(b.level)) : []; }
+  /** Days until somebody who is hurt can work again. */
+  healing(c: Survivor) { return Math.ceil(c.hurt / (1 + (this.patients.includes(c) ? nursing(this.sickbay!.level) : 0))); }
   get free() { return this.crew.filter(c => !c.job && !c.hurt); }
   private begin(b: Building, doing: 'build' | 'upgrade' | 'fix', by: Survivor) {
     b.doing = doing; b.work = b.total = doing === 'fix' ? FIX_HOURS : buildHours(b.kind, b.level + 1);
@@ -685,7 +692,7 @@ export class Game {
       if (h.boss && w === WAVES.length - 1) this.queue.push({ kind: 'boss', side: this.sides[w][0], at: w * 1000 + 2 });
     });
     this.queue.sort((a, b) => a.at - b.at);
-    this.dark = true; this.nightTime = 0; this.wave = 0; this.next = READY; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = this.smell = this.braced = this.wound = this.shine = 0; this.fires = [];
+    this.dark = true; this.nightTime = 0; this.wave = 0; this.next = READY; this.fallen = []; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = this.smell = this.braced = this.wound = this.shine = 0; this.fires = [];
     for (const k in this.waits) this.waits[k as Toss] = 0;
     let bare = 0;
     for (const c of this.crew) c.kills = 0;
@@ -759,9 +766,11 @@ export class Game {
     while (this.xp >= rankNeeds(this.rank)) { this.xp -= rankNeeds(this.rank); this.rank++; }
     if (held) { for (let n = 4 + (isBossNight(day) ? 3 : omenOf(day) ? 2 : 0) + (day > 20 ? 1 : 0); n > 0; n--) cards.push(this.draw([], isBossNight(day) || omenOf(day) ? 0.12 : 0)); if (this.rng.chance(0.25) || day === 3) cards.push(this.weaponCard(0)); }
     if (this.rank > was) cards.push(...this.box(0));
-    for (const c of this.crew) { this.learn(c, Math.round(c.kills * 0.6) + 3); if (c.hurt) c.hurt--; }
-    // Resting people heal, and pick up a little from the others.
-    for (const c of this.resting) { this.learn(c, 5); if (c.hurt) c.hurt--; }
+    const nursed = this.patients, care = this.sickbay ? nursing(this.sickbay.level) : 0;
+    for (const c of this.everyone) if (c.hurt) c.hurt = Math.max(0, c.hurt - 1 - (nursed.includes(c) ? care : 0));
+    for (const c of this.crew) this.learn(c, Math.round(c.kills * 0.6) + 3);
+    // Resting people pick up a little from the others.
+    for (const c of this.resting) { this.learn(c, 5); }
     if (held) {
       this.stash.gold += 6 + Math.round(day * 0.8) + 5 * this.perk('gold') + (isBossNight(day) ? 25 : 0);
       if (this.day % 2 === 0 && this.wild.length < 90) this.grow(3);
@@ -784,7 +793,7 @@ export class Game {
     this.post(); this.door = []; if (held) this.knock();
     this.weather = this.day < 3 ? 'sun' : this.rng.pick(SKIES[chapterOf(this.day) - 1]);
     this.sides = this.rollSides(); this.scouted = this.scout();
-    this.report = { day, held, kills: this.tonight, xp, rank: this.rank, ranked: this.rank > was, cards, crate, lost: this.lost, best, back: this.day, from, worst, tip };
+    this.report = { day, held, kills: this.tonight, xp, rank: this.rank, ranked: this.rank > was, cards, crate, lost: this.lost, best, back: this.day, from, worst, tip, hurt: this.fallen };
     this.morning = true;
     this.events.push({ t: held ? 'dawn' : 'fell' });
   }
@@ -960,8 +969,8 @@ export class Game {
     if (b.kind === 'core') { this.dawn(false); return; }
     if (!isQuick(b.kind)) this.lost++;
     this.version++; this.flows = {}; this.listen();
-    // Anyone on that roof is hurt, jumps down and runs to another. They need a day's rest.
-    for (const c of this.crew) if (c.post === b.id) { c.post = -1; c.hurt = 2; this.run(c, this.roof().id); }
+    // Anyone on that roof is hurt, jumps down and runs to another. They need a rest, but never come to worse than that.
+    for (const c of this.crew) if (c.post === b.id) { c.post = -1; if (!this.fallen.includes(c.id)) this.fallen.push(c.id); c.hurt = this.mood === 'calm' || this.everyone.length < 5 ? HURT_LESS : HURT; this.run(c, this.roof().id); }
   }
   private separate() {
     const l = this.zombies;
@@ -1277,4 +1286,5 @@ export function angleDiff(a: number, b: number) {
 export function hours(h: number) { const m = Math.max(0, Math.round(h * 60 / 5) * 5); return m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`; }
 /** What came in, as +6 wood, +5 stone. */
 const listed = (got: Bag) => ITEM_KEYS.filter(k => got[k]).map(k => `+${got[k]} ${k}`).join(', ');
+export const listing = (l: string[]) => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l.join('');
 export const rarityName = (n: number) => RARITY[n];

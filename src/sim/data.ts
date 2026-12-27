@@ -40,7 +40,7 @@ export const PLOT = { from: 7, to: 38 };
 export const MAX_LEVEL = 10;
 
 export type GunKind = 'turret' | 'mortar' | 'arc' | 'sniper' | 'flamer' | 'rocket';
-export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'bunk' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'snare' | 'juke' | 'flood' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
+export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'bunk' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'sickbay' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'snare' | 'juke' | 'flood' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
 export type Tab = 'Housing' | 'Defences' | 'Decorations';
 export const TABS: Tab[] = ['Housing', 'Defences', 'Decorations'];
 export interface Def {
@@ -62,6 +62,7 @@ export const BUILDINGS: Record<Kind, Def> = {
   farm: { name: 'Vegetable garden', hint: 'Grows food every night.', tab: 'Housing', size: 2, hp: 180, cost: { wood: 14 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
   press: { name: 'Ammo bench', hint: 'Makes ammo every night.', tab: 'Housing', size: 2, hp: 200, cost: { wood: 12, stone: 8 }, hours: 3, limit: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5] },
   radio: { name: 'Radio mast', hint: 'Hears survivors calling for help, and finds more missions.', tab: 'Housing', size: 2, hp: 200, cost: { wood: 8 }, hours: 2, limit: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+  sickbay: { name: 'Sickbay', hint: 'Hurt survivors get back on their feet sooner. Beds for two of them, and one more with each level.', tab: 'Housing', size: 2, hp: 240, cost: { wood: 14, stone: 6 }, hours: 3, limit: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
 
   wall: { name: 'Fence', hint: 'Drag to draw a line. Zombies break through the weakest way in.', tab: 'Defences', size: 1, hp: 90, cost: { wood: 1 }, hours: 0, limit: [40, 56, 72, 88, 104, 120, 140, 160, 180, 200] },
   spikes: { name: 'Spikes', hint: 'Zombies walk over them and get hurt.', tab: 'Defences', size: 1, hp: 1, cost: { wood: 3 }, hours: 0, limit: [0, 6, 9, 12, 16, 20, 24, 28, 32, 40] },
@@ -93,7 +94,11 @@ export const isFlat = (k: Kind) => k === 'spikes' || k === 'trench' || k === 'mi
 export const isDecor = (k: Kind) => BUILDINGS[k].tab === 'Decorations';
 /** Goes up at once, with nobody needed to build it. */
 export const isQuick = (k: Kind) => isLine(k) || isDecor(k) || k === 'barge' || k === 'juke' || k === 'flood';
-export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'bunk' || k === 'barge' || k === 'flood' ? 1 : MAX_LEVEL;
+export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'bunk' || k === 'barge' || k === 'flood' ? 1 : k === 'sickbay' ? 5 : MAX_LEVEL;
+/** Mornings somebody misses after a fall, counting the night it happens. Shorter on calm nights and while there are only a few people. */
+export const HURT = 3, HURT_LESS = 2;
+/** How many a sickbay looks after, and the days it takes off every night. */
+export const sickBeds = (level: number) => 1 + level, nursing = (level: number) => level >= 3 ? 2 : 1;
 /** The level of the main house that first allows a building. */
 export const firstLevel = (k: Kind) => BUILDINGS[k].limit.findIndex(n => n > 0) + 1;
 export const unlocksAt = (level: number) => KINDS.filter(k => firstLevel(k) === level && k !== 'core');
