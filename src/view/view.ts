@@ -5,7 +5,7 @@ import { DX, DY, Rng } from '../sim/grid.ts';
 import type { Building, Game, GameEvent, Wild } from '../sim/game.ts';
 import { ROOFS } from '../sim/crew.ts';
 import type { Survivor, Who } from '../sim/crew.ts';
-import { ROOF, buildingGeo, foliage, geo, gunGeo, headParts, makeActor, material, propGeo, scorched } from './models.ts';
+import { ROOF, buildingGeo, foliage, geo, gunGeo, headParts, makeActor, material, night, propGeo, scorched } from './models.ts';
 import type { Actor } from './models.ts';
 
 /** What is about to be placed: one new building, or everything that is being moved. */
@@ -18,25 +18,49 @@ const CAMERA = new THREE.Vector3(10, 18, 10), MID = SIZE / 2;
 const MAX_BITS = 400, MAX_BARS = 600;
 /** One look per season: ground tint, a glow that whitens it, and the trees. */
 const SEASONS = [
-  { ground: 0xffffff, glow: 0x000000, tree: 0xffffff }, { ground: 0xfff0a0, glow: 0x0c0800, tree: 0xe8ff90 }, { ground: 0xffd08a, glow: 0x201000, tree: 0xffb040 },
-  { ground: 0xb8d4f0, glow: 0x6a7a8c, tree: 0xc8e4ff }, { ground: 0xd0ffb0, glow: 0x0c1c06, tree: 0xffd8ff },
+  { ground: 0xffffff, glow: 0x000000, tree: 0xffffff }, { ground: 0xfff2a8, glow: 0x0a0a00, tree: 0xf0ff98 }, { ground: 0xffc890, glow: 0x2a1604, tree: 0xffb850 },
+  { ground: 0xb4cdf0, glow: 0x6c7c90, tree: 0xd4ecff }, { ground: 0xd8ffb8, glow: 0x0c1c06, tree: 0xffe0ff },
 ];
 
-function groundTexture(base: string, spots: string[], seed: number, size: number) {
-  const c = document.createElement('canvas'); c.width = c.height = 1024;
-  const g = c.getContext('2d')!, r = new Rng(seed);
-  g.fillStyle = base; g.fillRect(0, 0, 1024, 1024);
-  for (let i = 0; i < 700; i++) {
-    g.fillStyle = r.pick(spots); g.globalAlpha = r.range(0.05, 0.2);
-    g.beginPath(); g.ellipse(r.range(0, 1024), r.range(0, 1024), r.range(8, 70), r.range(6, 40), r.range(0, 3), 0, 7); g.fill();
+const TEX = 2048;
+/** Painted grass: broad soft washes first, then thousands of little blades, each a shade lighter at its tip. */
+function groundTexture(seed: number, size: number) {
+  const c = document.createElement('canvas'); c.width = c.height = TEX;
+  const g = c.getContext('2d')!, r = new Rng(seed), px = TEX / size;
+  g.fillStyle = '#7cc258'; g.fillRect(0, 0, TEX, TEX);
+  const wash = (x: number, y: number, s: number, c: string, a: number) => { const f = g.createRadialGradient(x, y, 0, x, y, s); f.addColorStop(0, `rgba(${c},${a})`); f.addColorStop(0.55, `rgba(${c},${a * 0.55})`); f.addColorStop(1, `rgba(${c},0)`); g.fillStyle = f; g.fillRect(x - s, y - s, s * 2, s * 2); };
+  for (let i = 0; i < 210; i++) wash(r.range(0, TEX), r.range(0, TEX), r.range(60, 260), r.pick(['92,172,84', '150,212,96', '72,154,92', '176,222,104', '104,186,92', '132,204,84']), r.range(0.25, 0.6));
+  // Bare earth worn into the middle, with a track out to each side.
+  const mid = TEX / 2, way = (x: number, y: number, s: number, a: number) => wash(x, y, s, '214,178,122', a);
+  way(mid, mid, 13 * px, 0.42);
+  for (let k = 0; k < 4; k++) for (let d = 8; d < size / 2; d += 0.7) { const bend = Math.sin(d * 0.33 + k * 2) * 1.1; way(mid + (DX[k] * d + DY[k] * bend) * px, mid + (DY[k] * d + DX[k] * bend) * px, r.range(1, 1.6) * px, 0.2); }
+  for (let i = 0; i < 700; i++) { const a = r.range(0, 6.28), d = Math.sqrt(r.range(0, 1)) * 11 * px; g.fillStyle = r.pick(['#d9b98488', '#b8925c77', '#ead2a088']); g.beginPath(); g.ellipse(mid + Math.cos(a) * d, mid + Math.sin(a) * d, r.range(1, 4), r.range(1, 3), a, 0, 7); g.fill(); }
+  g.lineCap = 'round';
+  for (let i = 0; i < 26000; i++) {
+    // Blades lean up the screen, which is along the diagonal of the map.
+    const x = r.range(0, TEX), y = r.range(0, TEX), l = r.range(4, 11), t = r.range(-0.5, 0.5) - 2.356;
+    g.strokeStyle = r.pick(['#5fae4a66', '#4e9c4a55', '#a4dc6a77', '#c0ea7a66', '#8fd05c66']); g.lineWidth = r.range(1, 2.4);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(t) * l, y + Math.sin(t) * l); g.stroke();
   }
-  g.globalAlpha = 0.5;
-  for (let i = 0; i < 2600; i++) { g.fillStyle = r.pick(spots); g.fillRect(r.range(0, 1024), r.range(0, 1024), r.range(1, 4), r.range(1, 4)); }
-  g.globalAlpha = 1;
-  return { c, g, px: 1024 / size };
+  return c;
+}
+/** A white patch with a ragged soft edge, tinted for the ground under buildings. */
+function patchTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!, r = new Rng(3);
+  g.filter = 'blur(3px)'; g.fillStyle = '#fff'; g.beginPath(); g.roundRect(13, 13, 102, 102, 26); g.fill();
+  for (let i = 0; i < 60; i++) { const a = r.range(0, 6.28), k = 46 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) * 0.96; g.beginPath(); g.arc(64 + Math.cos(a) * Math.min(k, 56), 64 + Math.sin(a) * Math.min(k, 56), r.range(3, 7), 0, 7); g.fill(); }
+  g.filter = 'none'; g.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < 160; i++) { g.fillStyle = r.pick(['#0000000c', '#ffffff40', '#00000014']); g.beginPath(); g.ellipse(r.range(0, 128), r.range(0, 128), r.range(1, 6), r.range(1, 4), r.range(0, 3), 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+/** A round glow, brightest in the middle. */
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!, f = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  f.addColorStop(0, '#fff'); f.addColorStop(0.25, '#ffffffc0'); f.addColorStop(0.6, '#ffffff38'); f.addColorStop(1, '#fff0'); g.fillStyle = f; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
 }
 function asGround(c: HTMLCanvasElement, size: number) {
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map: t, roughness: 1 }));
   m.rotation.x = -Math.PI / 2; m.position.set(size / 2, 0, size / 2); m.receiveShadow = true;
   return m;
@@ -64,7 +88,10 @@ export class View {
   private bars: THREE.InstancedMesh;
   private bit = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0, c: 0, g: 11 }));
   private bitN = 0;
-  private lines: THREE.LineSegments;
+  /** Glowing streaks for shots, and soft lights: flashes, sparks, fireflies. */
+  private tracers: THREE.InstancedMesh;
+  private sparks: THREE.InstancedMesh;
+  private flares: { life: number; x: number; h: number; y: number; s: number; c: number }[] = [];
   private shots: { life: number; p: number[]; c: number }[] = [];
   private crew = new Map<Who, Actor>();
   private pads: THREE.Mesh[] = [];
@@ -78,7 +105,7 @@ export class View {
   private zombies = new Map<number, Actor>();
   private dying: { a: Actor; t: number }[] = [];
   private ghosts: THREE.Mesh[] = [];
-  private ghostLook = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false, vertexColors: true });
+  private ghostLook = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, vertexColors: true });
   private ring: THREE.Mesh;
   private grid: THREE.GridHelper;
   private hint: THREE.Mesh;
@@ -108,7 +135,7 @@ export class View {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.scene.fog = new THREE.Fog(0x000000, 20, 42);
     this.sun.castShadow = true;
-    const small = matchMedia('(pointer:coarse)').matches ? 1024 : 2048; this.sun.shadow.mapSize.set(small, small);
+    this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.radius = 3;
     Object.assign(this.sun.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 1, far: 90 });
     this.sun.shadow.bias = -0.0008; this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target, this.sky, this.torch, this.torch.target, this.fire, this.flash, this.campRoot);
@@ -117,19 +144,15 @@ export class View {
       const i = new THREE.InstancedMesh(g, m, n); i.count = 0; i.frustumCulled = false; i.castShadow = shadow;
       i.setColorAt(0, COL); this.scene.add(i); return i;
     };
-    this.bits = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), MAX_BITS);
+    this.bits = inst(new THREE.IcosahedronGeometry(0.62, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, emissive: 0xffffff, emissiveIntensity: 0.06 }), MAX_BITS);
+    const glow = glowTexture(), shine = (n: number) => { const i = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), n); i.renderOrder = 6; return i; };
+    this.sparks = shine(260); this.tracers = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 420);
     this.bars = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), MAX_BARS);
     this.bars.renderOrder = 9;
-    const disc = new THREE.CircleGeometry(0.42, 24);
+    const disc = new THREE.RingGeometry(0.27, 0.38, 28);
     this.spots = inst(disc, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthTest: false, depthWrite: false, fog: false }), 120); this.spots.renderOrder = 7;
-    this.grass = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 1 }), 120); this.grass.receiveShadow = true;
+    this.grass = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 1, map: patchTexture(), transparent: true, depthWrite: false }), 120); this.grass.receiveShadow = true;
     this.fall = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.7, fog: false }), 260);
-
-    this.lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, fog: false }));
-    this.lines.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(900 * 3), 3));
-    this.lines.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(900 * 3), 3));
-    this.lines.frustumCulled = false;
-    this.scene.add(this.lines);
 
     const flat = (g: THREE.BufferGeometry, color: number, opacity: number) => {
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
@@ -188,17 +211,7 @@ export class View {
 
   private makeCamp() {
     const n = SIZE, pad = 16, size = n + pad * 2, r = new Rng(77);
-    const { c, g, px } = groundTexture('#79b954', ['#69a94a', '#8bc860', '#a2d26c', '#5f9f52', '#c8cf72', '#6fb070'], 5, size);
-    // Clover, long grass and bare earth, in big soft patches.
-    for (let i = 0; i < 46; i++) {
-      const x = r.range(0, 1024), y = r.range(0, 1024), s = r.range(26, 74), soft = g.createRadialGradient(x, y, 0, x, y, s), c = r.pick(['216,190,120', '86,150,84', '176,216,104', '196,168,108']);
-      soft.addColorStop(0, `rgba(${c},.62)`); soft.addColorStop(0.6, `rgba(${c},.34)`); soft.addColorStop(1, `rgba(${c},0)`);
-      g.fillStyle = soft; g.fillRect(x - s, y - s, s * 2, s * 2);
-    }
-    // Worn earth around the middle of the camp.
-    const mid = size / 2 * px, wear = g.createRadialGradient(mid, mid, 10, mid, mid, 22 * px);
-    wear.addColorStop(0, 'rgba(206,170,110,.5)'); wear.addColorStop(1, 'rgba(206,170,110,0)');
-    g.fillStyle = wear; g.fillRect(0, 0, 1024, 1024);
+    const c = groundTexture(5, size);
     const ground = asGround(c, size);
     ground.position.set(n / 2, 0, n / 2);
     this.ground = ground.material as THREE.MeshStandardMaterial;
@@ -221,7 +234,7 @@ export class View {
       e.position.set(MID + DX[i] * (w / 2 + 0.11), 0.07, MID + DY[i] * (w / 2 + 0.11)); e.receiveShadow = true; this.campRoot.add(e); this.kerb.push(e);
     }
     // Grass and wild flowers all over, drawn together because there are so many.
-    for (const [kind, many] of [['tuft', 420], ['daisy', 130], ['poppy', 80]] as const) {
+    for (const [kind, many] of [['tuft', 620], ['daisy', 170], ['poppy', 100], ['bell', 90]] as const) {
       const i = new THREE.InstancedMesh(propGeo(kind), foliage, many); i.receiveShadow = true;
       for (let k = 0; k < many; k++) { const s = r.range(0.8, 1.6); i.setMatrixAt(k, M.compose(V.set(r.range(0, n), 0, r.range(0, n)), Q.setFromAxisAngle(UP, r.range(0, 6)), S.set(s, s, s))); }
       this.campRoot.add(i);
@@ -358,14 +371,15 @@ export class View {
         } else p.push(who ? who.x : e.x0, from ? from : e.look === 'heavy' ? 2.6 : e.look === 'spit' ? 0.9 : 1.3, who ? who.y : e.y0, e.x1, 0.7, e.y1);
         if (e.look === 'fire') { const k = Math.random(); this.burst(e.x0 + (e.x1 - e.x0) * k, 0.7, e.y0 + (e.y1 - e.y0) * k, 4, Math.random() < 0.5 ? 0xff7a2a : 0xffc23a, 1.6); }
         if (e.look === 'spit') this.burst(e.x1, 0.8, e.y1, 5, 0xb8f04a, 2);
-        this.shots.push({ life: e.look === 'gun' ? 0.07 : 0.14, p, c: e.look === 'arc' ? 0x8fd8ff : e.look === 'fire' ? 0xff7a2a : e.look === 'spit' ? 0xb8f04a : e.look === 'heavy' ? 0xffffff : 0xffe09a });
+        this.shots.push({ life: e.look === 'gun' ? 0.09 : 0.16, p, c: e.look === 'arc' ? 0x8fd8ff : e.look === 'fire' ? 0xff7a2a : e.look === 'spit' ? 0xb8f04a : e.look === 'heavy' ? 0xffffff : 0xffe09a });
         if (e.look === 'spit') continue;
+        this.flares.push({ life: 0.09, x: p[0] + (e.x1 - p[0]) * 0.05, h: p[1], y: p[2] + (e.y1 - p[2]) * 0.05, s: e.look === 'heavy' ? 2.4 : 1.3, c: e.look === 'arc' ? 0x8fd8ff : 0xffc860 }, { life: 0.07, x: e.x1, h: 0.75, y: e.y1, s: 0.8, c: e.look === 'arc' ? 0x8fd8ff : 0xffe0a0 });
         this.flash.position.set(e.x0, 2, e.y0); this.flash.color.setHex(e.look === 'arc' ? 0x8fd8ff : 0xffd27a); this.flash.intensity = 14;
       }
       if (e.t === 'boom') {
         const m = new THREE.Mesh(BOOM, new THREE.MeshBasicMaterial({ color: 0xffb04a, transparent: true, depthWrite: false }));
         m.position.set(e.x, 0.3, e.y); this.scene.add(m); this.booms.push({ m, t: 0, r: e.r });
-        this.burst(e.x, 0.4, e.y, 14, 0x6b5a45, 5); this.shake = Math.max(this.shake, 0.1);
+        this.burst(e.x, 0.4, e.y, 14, 0x8a6a48, 5); this.flares.push({ life: 0.22, x: e.x, h: 0.9, y: e.y, s: e.r * 3.2, c: 0xffa040 }); for (let i = 0; i < 9; i++) this.smoke(e.x + (Math.random() - 0.5) * e.r, 0.4, e.y + (Math.random() - 0.5) * e.r, i % 3 ? 0xa8a0ac : 0xffa040, 0.16 + Math.random() * 0.16); this.shake = Math.max(this.shake, 0.1);
       }
       if (e.t === 'power') { const a = this.crew.get(e.who); this.burst(e.x, (a?.root.position.y ?? 1) + 1, e.y, 26, 0xffe45a, 4); }
       if (e.t === 'boss') { this.shake = 0.5; this.burst(e.x, 0.4, e.y, 40, 0x6b5a45, 6); }
@@ -378,6 +392,7 @@ export class View {
         this.burst(e.x, 0.6, e.y, 10, 0x6d2a22, 3);
       }
       if (e.t === 'smash') { const o = this.built.get(e.id); if (o) o.jolt = 1; this.burst(e.x, 0.6, e.y, e.dead ? 26 : 4, 0x9a744a, e.dead ? 4 : 2); if (e.dead) this.shake = 0.25; }
+      if (e.t === 'levelup') this.flares.push({ life: 0.4, x: e.x, h: 1.2, y: e.y, s: 5, c: 0xffd25a });
       if (e.t === 'levelup') this.burst(e.x, 1, e.y, 34, 0xffd25a, 4);
     }
   }
@@ -397,8 +412,8 @@ export class View {
     this.dim += ((game.dark ? 1 : 0) - this.dim) * (1 - Math.exp(-dt * 1.6));
     const dusk = this.dim; this.red += ((game.dark && game.omen === 'moon' ? 1 : 0) - this.red) * (1 - Math.exp(-dt * 1.6));
     const mix = (a: number, b: number) => COL.setHex(a).lerp(new THREE.Color(b), dusk);
-    this.sun.color.copy(mix(0xfff0d0, 0x8fb4ff)); this.sun.intensity = 2.7 - dusk * 0.9;
-    this.sky.color.copy(mix(0xe4f4ff, 0x6f94e0)); this.sky.groundColor.copy(mix(0xa8b888, 0x2f5a6a)); this.sky.intensity = 1.9 - dusk * 0.35;
+    this.sun.color.copy(mix(0xffeccc, 0xa4bcff)); this.sun.intensity = 3.1 - dusk * 1.5; night.value = dusk;
+    this.sky.color.copy(mix(0xdcecff, 0x8098f0)); this.sky.groundColor.copy(mix(0xb0a8a0, 0x3a4a8a)); this.sky.intensity = 1.75 + dusk * 0.15;
     (this.scene.fog as THREE.Fog).color.copy(mix(0xa8d49a, 0x16294a)); this.scene.background = (this.scene.fog as THREE.Fog).color;
     // A red moon colours everything.
     if (this.red > 0.01) { const r = this.red * 0.6; this.sun.color.lerp(COL.setHex(0xff5a9a), r); this.sky.color.lerp(COL.setHex(0xc050c8), r); this.sky.groundColor.lerp(COL.setHex(0x5a2a6a), r); (this.scene.fog as THREE.Fog).color.lerp(COL.setHex(0x4a1626), r); }
@@ -485,18 +500,29 @@ export class View {
       if (b.life <= 0) continue;
       b.life -= dt; b.vy -= b.g * dt; b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt;
       if (b.g < 0) b.s += dt * 0.12;
+      const s = b.s * Math.min(1, b.life * 3.2);
       if (b.y < 0.04) { b.y = 0.04; b.vx = b.vz = b.vy = 0; }
-      this.put(this.bits, n++, b.x, b.y, b.z, b.s, b.s, b.s, b.c);
+      this.put(this.bits, n++, b.x, b.y, b.z, s, s, s, b.c);
     }
     this.done(this.bits, n);
   }
   private drawShots(dt: number) {
-    const pos = this.lines.geometry.attributes.position as THREE.BufferAttribute, col = this.lines.geometry.attributes.color as THREE.BufferAttribute;
-    let n = 0;
+    let n = 0, f = 0;
     this.shots = this.shots.filter(s => (s.life -= dt) > 0);
-    for (const s of this.shots) for (let i = 0; i + 2 < s.p.length && n < 900; i += 3) { pos.setXYZ(n, s.p[i], s.p[i + 1], s.p[i + 2]); COL.setHex(s.c); col.setXYZ(n++, COL.r, COL.g, COL.b); }
-    pos.needsUpdate = col.needsUpdate = true;
-    this.lines.geometry.setDrawRange(0, n);
+    for (const s of this.shots) for (let i = 0; i + 5 < s.p.length && n < 420; i += 6) {
+      const dx = s.p[i + 3] - s.p[i], dy = s.p[i + 4] - s.p[i + 1], dz = s.p[i + 5] - s.p[i + 2], long = Math.hypot(dx, dy, dz) || 0.01, w = Math.min(0.075, s.life * 0.9);
+      Q.setFromUnitVectors(V.set(1, 0, 0), S.set(dx / long, dy / long, dz / long));
+      this.tracers.setMatrixAt(n, M.compose(V.set(s.p[i] + dx / 2, s.p[i + 1] + dy / 2, s.p[i + 2] + dz / 2), Q, S.set(long, w, w))); this.tracers.setColorAt(n++, COL.setHex(s.c));
+    }
+    Q.identity(); this.done(this.tracers, n);
+    this.flares = this.flares.filter(l => (l.life -= dt) > 0);
+    for (const l of this.flares) { if (f > 180) break; const s = l.s * (0.7 + Math.min(0.5, l.life * 3)); this.put(this.sparks, f++, l.x, l.h, l.y, s, s, 1, l.c, this.camera.quaternion); }
+    // Fireflies by night and drifting seeds by day, each on its own slow loop.
+    for (let i = 0; i < 64; i++) {
+      const a = (i * 0.618) % 1, b = (i * 0.381 + 0.13) % 1, t = this.time * 0.22 + i * 1.7, beat = Math.max(0, Math.sin(this.time * 1.4 + i * 2.1)), s = (0.1 + 0.26 * this.dim) * (this.dim > 0.5 ? beat : 0.6);
+      if (s > 0.03) this.put(this.sparks, f++, a * SIZE + Math.sin(t) * 1.6, 0.9 + b * 1.4 + Math.sin(t * 1.7) * 0.4, b * SIZE + Math.cos(t * 0.8) * 1.6, s, s, 1, this.dim > 0.5 ? 0xd8ff6a : 0xfff4c0, this.camera.quaternion);
+    }
+    this.done(this.sparks, f);
   }
   private drawBars(game: Game) {
     let n = 0;
@@ -554,7 +580,7 @@ export class View {
     this.done(this.spots, n);
     if (game.dark) for (const c of game.guard) {
       let m = this.pools[p];
-      if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 80).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
+      if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 80).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffcf98, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
       p++;
       m.visible = !c.go; m.position.set(c.x, 0.03 + p * 0.0006, c.y); m.scale.setScalar(game.reach(c));
       (m.material as THREE.MeshBasicMaterial).opacity = this.dim * (0.15 - this.red * 0.08) / (game.crew.length / 2) ** 0.7;
@@ -566,7 +592,7 @@ export class View {
     const hidden = cursor?.moving ?? []; let n = 0;
     // What is being placed stands on a bright tile: green where it fits, red where it does not.
     for (const p of cursor?.spots ?? []) { if (n > 100) break; const s = BUILDINGS[p.kind].size; this.put(this.grass, n++, p.x + s / 2, 0.05, p.y + s / 2, s * 0.96, 1, s * 0.96, cursor!.ok ? 0x3aff3a : 0xff3a20); }
-    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.5 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, 0xbcae6c); }
+    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.5 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, 0xd8bc88); }
     this.done(this.grass, n);
   }
   private drawWeather(game: Game, dt: number) {

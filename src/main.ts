@@ -9,6 +9,7 @@ import { PEOPLE, ROOFS } from './sim/crew.ts';
 import type { Survivor, Weapon, Who } from './sim/crew.ts';
 import { DX, DY } from './sim/grid.ts';
 import { pictures } from './view/models.ts';
+import { dress } from './textures.ts';
 import { View } from './view/view.ts';
 import type { BuildCursor } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
@@ -550,7 +551,7 @@ function frame(now: number) {
 document.getElementById('sideways')!.addEventListener('click', () => { document.body.classList.add('upright'); });
 addEventListener('visibilitychange', () => { if (document.hidden) store(); });
 { const s = saved(); if (s) game = Game.load(s); view.settle(game.day); home(1.15); }
-try { setPictures(pictures()); } catch { /* the pictures are only for show */ }
+dress(); pictures(setPictures).catch(() => { /* the pictures are only for show */ });
 requestAnimationFrame(frame);
 // The website can be installed and opened with no signal. The single file cannot.
 if (site && import.meta.env.PROD) { navigator.serviceWorker?.register('./sw.js').catch(() => { /* it still plays, with a connection */ }); navigator.storage?.persist?.().catch(() => {}); }
