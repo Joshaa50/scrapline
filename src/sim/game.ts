@@ -2,9 +2,8 @@ import {
   ARRIVE, BUILDINGS, BURST_RANGE, CARDS, CHAPTERS, CHECKPOINT, DAY, FIX_HOURS, FLOOD, GUNS, HOUR, HOUSE_HOLDS, ITEM_KEYS, JUKE, KEG, LANTERN, LAST_NIGHT, LEAP, LONGEST, MAX_LEVEL, MEND, MINE, MISSIONS, MISSION_KEYS, MOON, MOST_TOSSES, NEXT, PERK_KEYS, PERK_MOST, PLATED_TAKES, PLOT, READY, RARITY,
   SIZE, SKIES, SNARE, SPIKES, SPIT_RANGE, START, STAY_HOME, SUITS, SWARM, TIPS, TOSSES, TRENCH, WAVES, WEAK, WILD, WILD_KINDS, RUSH, ZKINDS, ZOMBIES,
   buildHours, cardSize, chanceOf, chapterOf, checkpointFor, firstLevel, isBossNight, isDecor, isFlat, isGun, isLine, isQuick, isSupply, isTripDay, lanternGold, makes, maxHp, omenOf, power, pressure, rankNeeds, storeHolds, topLevel, unlocksAt, upgradeCost,
-  waveMix, waveSides, waveSize, zombieHp, zombieHurt,
-} from './data.ts';
-import type { Bag, Item, Kind, MissionKind, Mood, Omen, Perk, Toss, Trait, Weather, WildKind, ZKind } from './data.ts';
+  waveMix, waveSides, waveSize, zombieHp, zombieHurt, DIG, JAM, RATTLE, SCOUTS, SCOUT_KEYS, SCOUT_TWO, SWEEPS, scoutShare } from './data.ts';
+import type { Bag, Item, Kind, MissionKind, Mood, Omen, Perk, Scout, Toss, Trait, Weather, WildKind, ZKind } from './data.ts';
 import { HELP, TEAM, HUSH, NET, SMELL, BRACE, WOUND, SHINE, BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
 import type { Class, Model, Stat, Survivor, Weapon, Who } from './crew.ts';
 import { DX, DY, Rng, downhill, flowField, moveCircle } from './grid.ts';
@@ -35,7 +34,7 @@ export interface Zombie {
   /** Set while a leaper is in the air: where from, where to, and how far through it is. */
   /** Seconds left of moving slowly. */
   cold?: number;
-  leap?: { x0: number; y0: number; x1: number; y1: number; k: number };
+  leap?: { x0: number; y0: number; x1: number; y1: number; k: number; /** Under the ground, not through the air. */ dig?: boolean };
 }
 export interface Mission {
   id: number; kind: MissionKind; skulls: number;
@@ -64,7 +63,7 @@ export type GameEvent =
 export interface SaveData {
   v: 6; wild: Wild[]; door?: Who[]; mood?: Mood; seed: number; day: number; record: number; hour: number; morning: boolean; weather: Weather; stash: Record<Item, number>; tosses: Record<Toss, number>;
   /** Added later, so older saves may not have these. */
-  sides?: number[][]; perks?: Partial<Record<Perk, number>>; gift?: Perk[]; cut?: number; lit?: boolean; resting?: Survivor[];
+  sides?: number[][]; perks?: Partial<Record<Perk, number>>; gift?: Perk[]; cut?: number; lit?: boolean; resting?: Survivor[]; scouted?: Scout[];
   buildings: Building[]; crew: Survivor[]; weapons: Weapon[]; missions: Mission[]; nextId: number; rank: number; xp: number; kills: number; won: boolean; auto: boolean; crate: number; done: number;
 }
 /** How last night went. Shown once, then cleared. */
@@ -110,6 +109,8 @@ export class Game {
   next = 0;
   /** The sides each of tonight's waves comes from: 0 east, 1 south, 2 west, 3 north. */
   sides: number[][] = [];
+  /** The kinds coming tonight because of how the base is built. Settled at dawn, so there is a day to answer back. */
+  scouted: Scout[] = [];
   report: Report | null = null;
   results: Outcome[] = [];
   won = false;
@@ -192,7 +193,7 @@ export class Game {
     return JSON.parse(JSON.stringify({
       v: 6, wild: this.wild, door: this.door, mood: this.mood, seed: this.rng.s, day: this.day, record: this.record, hour: this.hour, morning: this.morning, weather: this.weather, stash: this.stash, tosses: this.tosses, buildings: this.buildings, crew: this.crew, weapons: this.weapons,
       missions: this.missions, nextId: this.nextId, rank: this.rank, xp: this.xp, kills: this.kills, won: this.won, auto: this.auto, crate: this.crate, done: this.done,
-      sides: this.sides, perks: this.perks, gift: this.gift, cut: this.cut, lit: this.lit, resting: this.resting,
+      sides: this.sides, perks: this.perks, gift: this.gift, cut: this.cut, lit: this.lit, resting: this.resting, scouted: this.scouted,
     } satisfies SaveData));
   }
   static load(s: SaveData) {
@@ -211,6 +212,7 @@ export class Game {
     // Nothing is saved at night, so the main house is always whole, even if it could take less when this was saved.
     g.core.hp = maxHp('core', g.hq);
     g.changed(); g.trim();
+    if (!s.scouted) g.scouted = g.scout();
     if ((v as number) === 5) g.grow(110);
     return g;
   }
@@ -252,10 +254,20 @@ export class Game {
   solid = (x: number, y: number) => { const b = this.at(x, y); return !!b && b.hp > 0 && !isFlat(b.kind); };
   horde() {
     const o = this.omen, n = Math.round(waveSize(this.day) * pressure(this.mood, this.day).more * (o === 'swarm' ? SWARM.more : o === 'moon' ? MOON.more : 1)), m = waveMix(this.day), out = Object.fromEntries(ZKINDS.map(k => [k, Math.round(n * (m[k] ?? 0))])) as Record<ZKind, number>;
+    const took = this.scouted.filter(k => this.day >= ZOMBIES[k].from), share = scoutShare(this.day);
+    for (const k of ZKINDS) out[k] = Math.round(out[k] * (1 - share * took.length));
+    for (const k of took) out[k] = Math.max(1, Math.round(n * share));
     out.walker = n - ZKINDS.reduce((a, k) => a + out[k], 0);
     if (o === 'stampede') { const half = out.walker >> 1; out.walker -= half; out.runner += half; }
     out.boss = isBossNight(this.day) ? 1 : 0;
     return { ...out, total: n + out.boss };
+  }
+  /** What they make of the base: the kinds that answer whatever it leans on most. The same ones seldom come twice running. */
+  private scout(): Scout[] {
+    const n = (ok: (b: Building) => boolean) => this.buildings.filter(b => b.level > 0 && ok(b)).length, had = this.scouted;
+    const seen: Record<Scout, number> = { loner: n(b => b.kind === 'juke'), sweeper: n(b => b.kind === 'mine' || b.kind === 'spikes' || b.kind === 'snare'), climber: n(b => b.kind === 'tower'), digger: n(b => b.kind === 'wall'), jammer: n(b => isGun(b.kind)) };
+    const pull = (k: Scout) => Math.min(2, seen[k] / SCOUTS[k].at) * (had.includes(k) ? 0.4 : 1);
+    return SCOUT_KEYS.filter(k => this.day >= ZOMBIES[k].from && seen[k] >= SCOUTS[k].at).sort((a, b) => pull(b) - pull(a)).slice(0, this.day >= SCOUT_TWO ? 2 : 1);
   }
   private rollSides() {
     return WAVES.map((_, w) => { const all = [0, 1, 2, 3], out: number[] = []; for (let n = waveSides(this.day, w); n > 0; n--) out.push(all.splice(this.rng.int(0, all.length - 1), 1)[0]); return out; });
@@ -701,7 +713,7 @@ export class Game {
   }
   private put(kind: ZKind, x: number, y: number, side: number, lamp = false) {
     const hp = Math.round(ZOMBIES[kind].hp * zombieHp(this.day) * pressure(this.mood, this.day).hp * (kind === 'boss' ? this.chapter.hp : 1) * (lamp ? LANTERN.hp : 1) * (this.omen === 'swarm' ? SWARM.hp : 1));
-    this.zombies.push({ id: this.nextId++, kind, x, y, hp, max: hp, face: Math.atan2(SIZE / 2 - y, SIZE / 2 - x), wind: 0, cd: 0, hurt: 0, sting: 0, still: 0, special: kind === 'leaper' ? 0 : 7, side, ...lamp ? { lamp } : {} });
+    this.zombies.push({ id: this.nextId++, kind, x, y, hp, max: hp, face: Math.atan2(SIZE / 2 - y, SIZE / 2 - x), wind: 0, cd: 0, hurt: 0, sting: 0, still: 0, special: kind === 'leaper' || kind === 'digger' ? 0 : kind === 'sweeper' ? SWEEPS : 7, side, ...lamp ? { lamp } : {} });
   }
   private has(z: Zombie, t: Trait) { return z.kind === 'boss' ? this.chapter.traits.includes(t) : t === 'plated' && z.kind === 'plated'; }
 
@@ -771,7 +783,7 @@ export class Game {
     this.trim();
     this.post(); this.door = []; if (held) this.knock();
     this.weather = this.day < 3 ? 'sun' : this.rng.pick(SKIES[chapterOf(this.day) - 1]);
-    this.sides = this.rollSides();
+    this.sides = this.rollSides(); this.scouted = this.scout();
     this.report = { day, held, kills: this.tonight, xp, rank: this.rank, ranked: this.rank > was, cards, crate, lost: this.lost, best, back: this.day, from, worst, tip };
     this.morning = true;
     this.events.push({ t: held ? 'dawn' : 'fell' });
@@ -851,9 +863,15 @@ export class Game {
   }
   /** The nearest jukebox this one can hear. */
   private lure(z: Zombie) {
-    if (z.kind === 'boss' || z.kind === 'looter') return null;
+    if (z.kind === 'boss' || z.kind === 'looter' || z.kind === 'loner') return null;
     let best: Building | null = null, near = JUKE.range;
     for (const b of this.lures) { const d = Math.hypot(b.x + 0.5 - z.x, b.y + 0.5 - z.y); if (d < near) { near = d; best = b; } }
+    return best;
+  }
+  /** The nearest tower, for climbers. One with somebody on it looks better. */
+  private perch(z: Zombie) {
+    let best: Building | null = null, near = 1e9;
+    for (const b of this.buildings) { if (b.kind !== 'tower' || !this.works(b)) continue; const d = this.gap(z, b) + (this.crew.some(c => c.post === b.id) ? 0 : 6); if (d < near) { near = d; best = b; } }
     return best;
   }
   private hard(z: Zombie) { return ZOMBIES[z.kind].damage * zombieHurt(this.day) * pressure(this.mood, this.day).hurt * (this.omen === 'moon' ? MOON.hurt : 1); }
@@ -870,17 +888,20 @@ export class Game {
     const d = ZOMBIES[z.kind];
     z.hurt = Math.max(0, z.hurt - dt);
     if (z.leap) {
-      const l = z.leap, k = l.k = Math.min(1, l.k + dt / LEAP.time);
+      const l = z.leap, k = l.k = Math.min(1, l.k + dt / (l.dig ? DIG.time : LEAP.time));
       z.x = l.x0 + (l.x1 - l.x0) * k; z.y = l.y0 + (l.y1 - l.y0) * k;
-      if (k === 1) { z.leap = undefined; z.special = LEAP.rest; }
+      if (k === 1) { z.leap = undefined; z.special = l.dig ? DIG.rest : LEAP.rest; }
       return;
     }
     if (z.caught) { z.caught = Math.max(0, z.caught - dt); z.wind = 0; return; }
     if ((z.sting -= dt) <= 0) {
       const under = this.at(Math.floor(z.x), Math.floor(z.y));
+      if (z.kind === 'sweeper' && z.special > 0 && under && under.hp > 0 && (under.kind === 'mine' || under.kind === 'spikes' || under.kind === 'snare')) {
+        z.special--; z.sting = 0.4; under.hp = 0; this.version++; this.events.push({ t: 'smash', id: under.id, ...this.center(under), dead: false }); return;
+      }
       if (under?.kind === 'mine' && under.hp > 0) { under.hp = 0; this.version++; this.blast(under.x + 0.5, under.y + 0.5, MINE.r, MINE.damage * power(under.level), 'mine'); if (z.hp <= 0) return; }
-      if (under?.kind === 'snare' && under.t <= 0) { under.t = SNARE.wait; z.caught = z.kind === 'boss' ? SNARE.boss : SNARE.hold; z.still = 0; this.damage(z, SNARE.damage * power(under.level), 'snare'); return; }
-      if (under?.kind === 'spikes') { z.sting = SPIKES.every; this.damage(z, SPIKES.damage * power(under.level), 'spikes'); if (z.hp <= 0) return; }
+      if (under?.kind === 'snare' && under.hp > 0 && under.t <= 0) { under.t = SNARE.wait; z.caught = z.kind === 'boss' ? SNARE.boss : SNARE.hold; z.still = 0; this.damage(z, SNARE.damage * power(under.level), 'snare'); return; }
+      if (under?.kind === 'spikes' && under.hp > 0) { z.sting = SPIKES.every; this.damage(z, SPIKES.damage * power(under.level), 'spikes'); if (z.hp <= 0) return; }
     }
     if (this.has(z, 'brood') && (z.special -= dt) <= 0) { z.special = 8; for (let i = -1; i <= 1; i++) this.put('walker', z.x + i * 0.3, z.y, z.side ?? 0); }
     if (z.kind === 'spitter') {
@@ -893,7 +914,7 @@ export class Game {
       }
     }
     const dug = this.at(cellOf(z.x), cellOf(z.y))?.kind === 'trench' ? TRENCH : 1;
-    const cx = cellOf(z.x), cy = cellOf(z.y), [nx, ny] = downhill(this.paths(z.kind === 'looter' ? 'supplies' : this.lure(z) ?? 'core'), SIZE, SIZE, cx, cy, this.solid);
+    const cx = cellOf(z.x), cy = cellOf(z.y), [nx, ny] = downhill(this.paths(z.kind === 'looter' ? 'supplies' : this.lure(z) ?? (z.kind === 'climber' ? this.perch(z) : null) ?? 'core'), SIZE, SIZE, cx, cy, this.solid);
     if (z.kind === 'leaper' && (z.special -= dt) <= 0 && this.at(nx, ny)?.kind === 'wall' && this.solid(nx, ny)) {
       const tx = nx * 2 - cx, ty = ny * 2 - cy;
       if (!this.solid(tx, ty)) {
@@ -902,11 +923,22 @@ export class Game {
         return;
       }
     }
+    if (z.kind === 'digger' && (z.special -= dt) <= 0 && this.at(nx, ny)?.kind === 'wall' && this.solid(nx, ny) && dug === 1) {
+      // Under the fence in a straight line, and up on the first open ground behind it.
+      for (let i = 2; i <= DIG.far; i++) {
+        const tx = cx + (nx - cx) * i, ty = cy + (ny - cy) * i, over = this.at(tx, ty);
+        if (this.solid(tx, ty)) { if (over?.kind === 'wall') continue; break; }
+        if (over?.kind === 'trench') break;
+        z.leap = { x0: z.x, y0: z.y, x1: tx + 0.5, y1: ty + 0.5, k: 0, dig: true }; z.wind = z.still = 0; z.face = Math.atan2(ty - cy, tx - cx);
+        return;
+      }
+    }
     // One that is wedged in turns on whatever is beside it.
     const b = this.solid(nx, ny) ? this.at(nx, ny) : z.still > 1.5 ? this.beside(z, 1.3) : null;
     if (b) {
       const reach = this.gap(z, b) < d.r + 0.3;
       if (reach) z.lamp = false;
+      if (reach && z.kind === 'climber') for (const c of this.crew) if (c.post === b.id && !c.go) c.t = Math.max(c.t, RATTLE);
       if (reach && z.kind === 'bloater') { this.damage(z, z.hp); return; }
       z.cd -= dt;
       if (z.wind > 0) { if ((z.wind -= dt) <= 0) { z.cd = d.every; if (reach) this.smash(b, this.hard(z), z); } return; }
@@ -1200,6 +1232,8 @@ export class Game {
 
   // ---------------------------------------------------------------- defences
 
+  /** A gun with a jammer close by, which cannot shoot. */
+  jammed(b: Building) { const c = this.center(b); return this.zombies.some(z => z.kind === 'jammer' && z.hp > 0 && Math.hypot(z.x - c.x, z.y - c.y) < JAM); }
   private tickGuns(dt: number) {
     const marked = this.marked;
     for (const b of this.buildings) {
@@ -1214,7 +1248,7 @@ export class Game {
       if (!isGun(b.kind) || (b.t -= dt * Math.max(this.encore > 0 ? 2 : 1, this.wound > 0 ? WOUND.fast : 1)) > 0) continue;
       const g = GUNS[b.kind], dist = (z: Zombie) => Math.hypot(z.x - x, z.y - y);
       const near = this.aimed(this.zombies.filter(z => z.hp > 0 && dist(z) < g.range).sort((a, c) => dist(a) - dist(c)));
-      if (!near.length) { b.t = 0.1; continue; }
+      if (!near.length || this.jammed(b)) { b.t = 0.1; continue; }
       const n = g.damage * power(b.level) * (1 + 0.07 * this.perk('guns')), told = marked?.(near[0]);
       b.t = g.every;
       let list = near.slice(0, g.targets);

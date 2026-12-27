@@ -1,9 +1,9 @@
 // Everything drawn over the 3D view: the supplies, the day bar, the survivor cards and all the pages.
 import {
-  BUILDINGS, CHECKPOINT, DAY, ITEMS, ITEM_KEYS, LAST_NIGHT, MISSIONS, OMENS, MOODS, MOOD_KEYS, PERKS, PERK_MOST, RARITY, TABS, TOSSES, TOSS_KEYS, WAVES, WEAK, WEATHER, WILD, ZKINDS, ZOMBIES,
+  BUILDINGS, CHECKPOINT, DAY, ITEMS, ITEM_KEYS, LAST_NIGHT, MISSIONS, OMENS, SCOUTS, MOODS, MOOD_KEYS, PERKS, PERK_MOST, RARITY, TABS, TOSSES, TOSS_KEYS, WAVES, WEAK, WEATHER, WILD, ZKINDS, ZOMBIES,
   byTab, chapterOf, checkpointFor, isBossNight, isFlat, isLine, isQuick, maxHp, rankNeeds, topLevel, upgradeCost,
 } from './sim/data.ts';
-import type { Bag, Item, Kind, Mood, Perk, Tab, Toss, ZKind } from './sim/data.ts';
+import type { Bag, Item, Kind, Mood, Perk, Scout, Tab, Toss, ZKind } from './sim/data.ts';
 import { BEDS, CLASSES, MAX_SKILL, MAX_STARS, MODELS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, STATS, STAT_KEYS, punch, scrapValue, starCost, xpNeeds } from './sim/crew.ts';
 import type { Class, Survivor, Weapon, Who } from './sim/crew.ts';
 import { hours } from './sim/game.ts';
@@ -263,13 +263,16 @@ ${r.day === LAST_NIGHT ? '<p class="note"><b>You survived all 50 nights.</b> The
 }
 /** The card before each day: the weather, the way to the next checkpoint, and breakfast. */
 export function morningHtml(g: Game) {
-  const w = WEATHER[g.weather], from = checkpointFor(g.day), to = Math.floor(g.day / CHECKPOINT) * CHECKPOINT + CHECKPOINT, h = g.horde(), fresh = ZKINDS.find(k => ZOMBIES[k].from === g.day && ZOMBIES[k].hint), enough = g.stash.food >= g.appetite;
+  const w = WEATHER[g.weather], from = checkpointFor(g.day), to = Math.floor(g.day / CHECKPOINT) * CHECKPOINT + CHECKPOINT, h = g.horde(), fresh = ZKINDS.find(k => ZOMBIES[k].from === g.day && ZOMBIES[k].hint && !(k in SCOUTS)), enough = g.stash.food >= g.appetite;
   const dots = Array.from({ length: to - from + 1 }, (_, i) => from + i);
   return `<div class="dawn"><div class="paper day"><h2>Day ${g.day}</h2><p class="season">${['Spring', 'Summer', 'Autumn', 'Winter', 'Second spring'][chapterOf(g.day) - 1]}</p><p class="sky"><b>${w.name}.</b> ${w.hint}</p>
 <div class="path">${dots.map(d => `<span class="${d < g.day ? 'past' : d === g.day ? 'now' : ''}">${d === to ? icon('crate') : ''}<u>${d}</u></span>`).join('')}</div><p class="note">Next checkpoint: day ${to}</p>
-<p>${isBossNight(g.day) ? `<b class="bad">${g.chapter.boss} is coming tonight. ${g.chapter.bossHint}.</b> ` : g.omen ? `<b class="bad">${OMENS[g.omen].name}.</b> ${OMENS[g.omen].hint} It pays better too. ` : ''}${h.total} zombies tonight.${fresh ? ` ${ZOMBIES[fresh].hint}` : ''}</p>
+<p>${isBossNight(g.day) ? `<b class="bad">${g.chapter.boss} is coming tonight. ${g.chapter.bossHint}.</b> ` : g.omen ? `<b class="bad">${OMENS[g.omen].name}.</b> ${OMENS[g.omen].hint} It pays better too. ` : ''}${h.total} zombies tonight.${fresh ? ` ${ZOMBIES[fresh].hint}` : ''}</p>${seen(g)}
 <div class="end"><button class="go" data-do="eat">Start the day <span class="cost"><span class="${enough ? '' : 'short'}">${g.appetite}${icon('food')}</span></span></button></div>${enough ? '' : '<p class="note bad">There is not enough food. Anyone who goes hungry works and fights badly today.</p>'}</div></div>`;
 }
+/** Who is coming because of how the base is built. */
+const answers = (g: Game) => g.scouted.filter(k => g.horde()[k]).map(k => `<div class="seen">${foePic(k)}<p><b>They saw ${SCOUTS[k].saw}.</b> ${ZOMBIES[k].hint}</p></div>`).join('');
+const seen = (g: Game) => { const a = answers(g); return a && `<div class="seens">${a}</div>`; };
 const foePic = (k: ZKind, hide = false) => `<img class="foe${hide ? ' hide' : ''}" src="${pics?.foes[k] ?? ''}" alt="" draggable="false">`;
 const foeName = (g: Game, k: ZKind) => k === 'boss' ? g.chapter.boss : ZOMBIES[k].name[0].toUpperCase() + ZOMBIES[k].name.slice(1);
 const weakTo = (k: ZKind) => `<span class="weak" title="Weak to ${WEAK[k].map(c => CLASSES[c].name.toLowerCase()).join(' and ')}">${WEAK[k].map(c => `<span>${gunPic(c)}<small>${CLASSES[c].name}</small></span>`).join('')}</span>`;
@@ -278,11 +281,11 @@ const PLAIN = 'Slow and steady. They only get dangerous in a crowd.';
 export function tonightHtml(g: Game) {
   const h = g.horde(), w = WEATHER[g.weather];
   return board('Tonight', `<p class="note lead"><b>${g.omen ? `${OMENS[g.omen].name}.</b> ${OMENS[g.omen].hint} It pays better too.` : `${h.total} zombies.</b> The first come from the ${g.sides[0].map(s => EDGE[s]).join(' and ')}.`}${g.weather === 'sun' ? '' : ` <b>${w.name}.</b> ${w.hint}`}</p>
-<div class="foes">${ZKINDS.filter(k => h[k]).sort((a, b) => +(b === 'boss') - +(a === 'boss') || h[b] - h[a]).map(k => { const who = g.suited(k); return `<div class="parch"><div class="mug">${foePic(k)}<b>${k === 'boss' ? '!' : `×${h[k]}`}</b></div><div><h3>${foeName(g, k)}</h3><p>${k === 'boss' ? `${g.chapter.bossHint}.` : ZOMBIES[k].hint || PLAIN}</p></div><div class="best"><small>Weak to</small>${weakTo(k)}<div class="who">${who.length ? who.slice(0, 5).map(c => `<button data-person="${c.id}" title="${PEOPLE[c.id].name}">${face(c.id)}</button>`).join('') : '<small>Nobody has one</small>'}</div></div></div>`; }).join('')}</div>
+<div class="foes">${ZKINDS.filter(k => h[k]).sort((a, b) => +(b === 'boss') - +(a === 'boss') || +(b in SCOUTS) - +(a in SCOUTS) || h[b] - h[a]).map(k => { const who = g.suited(k); return `<div class="parch"><div class="mug">${foePic(k)}<b>${k === 'boss' ? '!' : `×${h[k]}`}</b></div><div><h3>${foeName(g, k)}${k in SCOUTS ? `<small class="saw">Saw ${SCOUTS[k as Scout].saw}</small>` : ''}</h3><p>${k === 'boss' ? `${g.chapter.bossHint}.` : ZOMBIES[k].hint || PLAIN}</p></div><div class="best"><small>Weak to</small>${weakTo(k)}<div class="who">${who.length ? who.slice(0, 5).map(c => `<button data-person="${c.id}" title="${PEOPLE[c.id].name}">${face(c.id)}</button>`).join('') : '<small>Nobody has one</small>'}</div></div></div>`; }).join('')}</div>
 <p class="note">The right weapon does 40% more damage. Tap somebody to change theirs.</p><div class="end"><button data-do="guide">Zombie guide</button></div>`, true, 'broad');
 }
 /** Every kind there is. The ones you have not met yet stay in the dark. */
-export const guideHtml = (g: Game) => board('Zombie guide', `<div class="foes guide">${ZKINDS.map(k => { const met = g.record >= ZOMBIES[k].from; return `<div class="parch${met ? '' : ' unknown'}"><div class="mug">${foePic(k, !met)}</div><div><h3>${met ? k === 'boss' ? 'Bosses' : foeName(g, k) : '???'}</h3><p>${met ? k === 'boss' ? 'One comes every tenth night, and each has a trick of its own.' : ZOMBIES[k].hint || PLAIN : `Nobody has seen this one before night ${ZOMBIES[k].from}.`}</p></div>${met ? `<div class="best"><small>Weak to</small>${weakTo(k)}</div>` : ''}</div>`; }).join('')}</div>
+export const guideHtml = (g: Game) => board('Zombie guide', `<div class="foes guide">${ZKINDS.map(k => { const met = g.record >= ZOMBIES[k].from; return `<div class="parch${met ? '' : ' unknown'}"><div class="mug">${foePic(k, !met)}</div><div><h3>${met ? k === 'boss' ? 'Bosses' : foeName(g, k) : '???'}</h3><p>${met ? k === 'boss' ? 'One comes every tenth night, and each has a trick of its own.' : `${ZOMBIES[k].hint || PLAIN}${k in SCOUTS ? ` They come after seeing ${SCOUTS[k as Scout].saw}.` : ''}` : `Nobody has seen this one before night ${ZOMBIES[k].from}.`}</p></div>${met ? `<div class="best"><small>Weak to</small>${weakTo(k)}</div>` : ''}</div>`; }).join('')}</div>
 <h3 class="sub">Odd nights</h3>${(Object.keys(OMENS) as (keyof typeof OMENS)[]).map(o => `<p class="note"><b>${OMENS[o].name}.</b> ${OMENS[o].hint}</p>`).join('')}<h3 class="sub">Weather</h3>${(Object.keys(WEATHER) as (keyof typeof WEATHER)[]).map(k => `<p class="note"><b>${WEATHER[k].name}.</b> ${WEATHER[k].hint}</p>`).join('')}`, true, 'broad');
 export const doorHtml = (g: Game) => board('A knock at the door', `<p class="ask">There is only time to let one in. The other will move on.</p><div class="door">${g.door.map(id => { const p = PEOPLE[id], top = [...STAT_KEYS].sort((a, b) => p.stats[STAT_KEYS.indexOf(b)] - p.stats[STAT_KEYS.indexOf(a)]).slice(0, 2); return `<div class="parch r${p.rarity}"><div class="stranger"><img src="${pics?.whole[id] ?? ''}" alt="" draggable="false"></div><div><h3>${p.name}<small>${RARITY[p.rarity]}</small></h3><p class="was">${p.was}. ${p.job}.</p><p class="chips">${top.map(k => `<span>${STATS[k].name} <b>${p.stats[STAT_KEYS.indexOf(k)]}</b></span>`).join('')}<span title="Eaten every morning">${icon('food')}<b>${p.food}</b></span><span title="Used every night">${icon('ammo')}<b>${p.ammo}</b></span></p><p class="skill">${icon('star')}<span><b>${POWERS[p.power].name}.</b> ${POWERS[p.power].hint}</span></p><p class="bio">${p.bio}</p><button class="go" data-welcome="${id}">Let ${p.name} in</button></div></div>`; }).join('')}</div>`, false, 'broad');
 /** What makes tonight risky, in one line. */

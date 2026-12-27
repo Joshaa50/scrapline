@@ -201,7 +201,7 @@ export const rankNeeds = (rank: number) => Math.round(60 * 1.32 ** (rank - 1) / 
 
 // ---------------------------------------------------------------- the horde
 
-export type ZKind = 'walker' | 'runner' | 'brute' | 'looter' | 'spitter' | 'leaper' | 'plated' | 'bloater' | 'boss';
+export type ZKind = 'walker' | 'runner' | 'brute' | 'looter' | 'spitter' | 'leaper' | 'plated' | 'bloater' | 'loner' | 'sweeper' | 'climber' | 'digger' | 'jammer' | 'boss';
 export const ZOMBIES: Record<ZKind, { name: string; hint: string; hp: number; speed: number; damage: number; every: number; r: number; from: number }> = {
   walker: { name: 'walker', hint: '', hp: 40, speed: 1.4, damage: 9, every: 1.1, r: 0.32, from: 1 },
   runner: { name: 'runner', hint: 'Runners are quick but weak.', hp: 26, speed: 2.5, damage: 7, every: 0.8, r: 0.28, from: 3 },
@@ -211,6 +211,11 @@ export const ZOMBIES: Record<ZKind, { name: string; hint: string; hp: number; sp
   leaper: { name: 'leaper', hint: 'Leapers jump over a fence. A fence two thick stops them.', hp: 50, speed: 1.7, damage: 12, every: 1, r: 0.3, from: 17 },
   plated: { name: 'plated zombie', hint: 'Plated zombies shrug off gun turrets. Use anything else.', hp: 95, speed: 1.3, damage: 16, every: 1.2, r: 0.36, from: 22 },
   bloater: { name: 'bloater', hint: 'Bloaters blow up. Kill them far from your base.', hp: 90, speed: 1.2, damage: 90, every: 1, r: 0.42, from: 32 },
+  loner: { name: 'loner', hint: 'Loners wear headphones, so a jukebox does nothing to them.', hp: 42, speed: 1.7, damage: 11, every: 1, r: 0.3, from: 9 },
+  sweeper: { name: 'sweeper', hint: 'Sweepers clear away the first few traps they walk over. Shoot them early.', hp: 66, speed: 1.3, damage: 12, every: 1.2, r: 0.33, from: 11 },
+  climber: { name: 'climber', hint: 'Climbers go for your watchtowers, and nobody up there can shoot while one is at the bottom.', hp: 46, speed: 1.9, damage: 13, every: 1, r: 0.29, from: 14 },
+  digger: { name: 'digger', hint: 'Diggers tunnel under fences, however thick. A trench in front of the fence stops them.', hp: 74, speed: 1.2, damage: 15, every: 1.2, r: 0.34, from: 18 },
+  jammer: { name: 'jammer', hint: 'Turrets and other guns near a jammer stop working. Survivors can still shoot it.', hp: 80, speed: 1.2, damage: 10, every: 1.2, r: 0.33, from: 21 },
   boss: { name: 'boss', hint: '', hp: 1300, speed: 0.9, damage: 70, every: 1.8, r: 0.44, from: 10 },
 };
 export const ZKINDS = Object.keys(ZOMBIES) as ZKind[];
@@ -218,6 +223,18 @@ export const ZKINDS = Object.keys(ZOMBIES) as ZKind[];
 export const isSupply = (k: Kind) => k === 'store' || k === 'farm' || k === 'press';
 /** Seconds a leap takes, and the rest before the next one. */
 export const LEAP = { time: 0.7, rest: 5 };
+/** How far a jammer reaches, how many traps a sweeper clears, how long one of the towers is kept busy, and a tunnel: its longest, and the seconds it takes. */
+export const JAM = 5, SWEEPS = 3, RATTLE = 0.9, DIG = { far: 4, time: 1.8, rest: 6 };
+/** Zombies that only come when the base leans on something. Each is an answer to what they saw the night before. */
+export type Scout = 'loner' | 'sweeper' | 'climber' | 'digger' | 'jammer';
+export const SCOUTS: Record<Scout, { saw: string; /** How many of those it takes. */ at: number }> = {
+  loner: { saw: 'your jukebox', at: 1 }, sweeper: { saw: 'all your traps', at: 10 }, climber: { saw: 'your watchtowers', at: 3 }, digger: { saw: 'your long fences', at: 36 }, jammer: { saw: 'all your guns', at: 5 },
+};
+export const SCOUT_KEYS = Object.keys(SCOUTS) as Scout[];
+/** Two kinds can answer at once from here on. */
+export const SCOUT_TWO = 25;
+/** The part of the horde each one takes. It replaces others, so there are never more zombies because of it. */
+export const scoutShare = (night: number) => Math.min(0.13, 0.07 + night * 0.0015);
 export const SPIT_RANGE = 4.5, BURST_RANGE = 2, PLATED_TAKES = 0.4;
 
 export const CHAPTER_NIGHTS = 10, LAST_NIGHT = 50;
@@ -231,7 +248,7 @@ export const CHAPTERS: { name: string; boss: string; bossHint: string; hp: numbe
 ];
 /** What each kind is weak to. Survivors carrying one of these hit it harder. */
 export const WEAK: Record<ZKind, Class[]> = {
-  walker: ['torch', 'flares'], runner: ['nails', 'shotgun'], brute: ['scope', 'torch'], looter: ['rifle', 'soda'], spitter: ['rifle', 'scope'], leaper: ['shotgun', 'coil'], plated: ['coil', 'flares'], bloater: ['scope', 'soda'], boss: ['soda', 'nails'],
+  walker: ['torch', 'flares'], runner: ['nails', 'shotgun'], brute: ['scope', 'torch'], looter: ['rifle', 'soda'], spitter: ['rifle', 'scope'], leaper: ['shotgun', 'coil'], plated: ['coil', 'flares'], bloater: ['scope', 'soda'], loner: ['rifle', 'torch'], sweeper: ['shotgun', 'flares'], climber: ['nails', 'shotgun'], digger: ['coil', 'soda'], jammer: ['scope', 'rifle'], boss: ['soda', 'nails'],
 };
 export const SUITS = 1.4;
 
@@ -284,6 +301,8 @@ export const TIPS: Record<ZKind, string> = {
   brute: 'Brutes tear fences down. Upgrade the fence there, and save a grenade for them.', looter: 'Looters go for your supplies. Keep gardens, benches and storehouses near your towers.',
   spitter: 'Spitters hit from a distance. Survivors in watchtowers can reach them first.', leaper: 'Leapers jump a single fence. Make it two thick on that side.',
   plated: 'Gun turrets barely scratch plated zombies. Mortars, arc coils and survivors do better.', bloater: 'Bloaters blow up. Shoot them far out, from a watchtower or with a mortar.',
+  loner: 'Loners cannot hear a jukebox. Put a fence or a tower on that side too.', sweeper: 'Sweepers clear traps away. Put a tower near your traps, to stop them on the way in.',
+  climber: 'Climbers go for your watchtowers. Put a gun or a fence beside each one.', digger: 'Diggers tunnel under fences. Dig a trench in front of the fence on that side.', jammer: 'Jammers stop your guns. Put somebody with a rifle or long range on that side.',
   boss: 'Save your grenades, kegs and powers for the boss.',
 };
 

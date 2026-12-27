@@ -436,7 +436,9 @@ export class View {
       this.pose(a, z.x, z.y, z.face, dt, { zombie: true, wind: z.wind > 0 ? 1 : 0, hurt: z.hurt });
       const many = game.zombies.length > 24; for (const m of [a.legL, a.legR, a.armL, a.armR]) m.castShadow = !many;
       if (z.cold && !z.hurt) { a.mat.emissive.setHex(0x4ab8ff); a.mat.emissiveIntensity = 0.6; }
-      if (z.leap) { a.root.position.y = Math.sin(z.leap.k * Math.PI) * 2.1; a.root.rotation.z = -0.5 + z.leap.k * 0.7; }
+      if (z.kind === 'jammer' && Math.random() < dt * 2.2) this.flares.push({ life: 0.5, x: z.x, h: 1.5, y: z.y, s: 2.6, c: 0xb06aff });
+      if (z.leap?.dig) { const k = z.leap.k; a.root.position.y = -Math.min(1, Math.min(k, 1 - k) * 7) * 1.25; if (Math.random() < dt * 26) this.burst(z.x, 0.15, z.y, 3, 0x8a5c34, 1.6); }
+      else if (z.leap) { a.root.position.y = Math.sin(z.leap.k * Math.PI) * 2.1; a.root.rotation.z = -0.5 + z.leap.k * 0.7; }
     }
     for (const [id, a] of this.zombies) if (!seen.has(id)) { this.scene.remove(a.root); this.zombies.delete(id); }
     this.dying = this.dying.filter(d => {

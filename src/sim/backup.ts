@@ -1,5 +1,5 @@
 // Checks a save that came from outside, so a bad one can never replace a good one.
-import { BUILDINGS, ITEM_KEYS, MISSIONS, MOODS, PERKS, PERK_MOST, PLOT, TOSS_KEYS, WAVES, WEATHER, WILD, topLevel } from './data.ts';
+import { BUILDINGS, ITEM_KEYS, MISSIONS, MOODS, PERKS, PERK_MOST, PLOT, SCOUTS, TOSS_KEYS, WAVES, WEATHER, WILD, topLevel } from './data.ts';
 import { MAX_SKILL, MAX_STARS, MODELS, PEOPLE } from './crew.ts';
 import { Game } from './game.ts';
 import type { SaveData } from './game.ts';
@@ -7,7 +7,7 @@ import type { SaveData } from './game.ts';
 type Loose = Record<string, unknown>;
 const KNOWN: Record<keyof SaveData, true> = {
   v: true, wild: true, door: true, mood: true, seed: true, day: true, record: true, hour: true, morning: true, weather: true, stash: true, tosses: true, sides: true, perks: true, gift: true, cut: true, lit: true,
-  buildings: true, crew: true, weapons: true, missions: true, nextId: true, rank: true, xp: true, kills: true, won: true, auto: true, crate: true, done: true, resting: true,
+  buildings: true, crew: true, weapons: true, missions: true, nextId: true, rank: true, xp: true, kills: true, won: true, auto: true, crate: true, done: true, resting: true, scouted: true,
 };
 const obj = (v: unknown): v is Loose => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown, from = -1e9, to = 1e9): v is number => typeof v === 'number' && Number.isFinite(v) && v >= from && v <= to;
@@ -37,7 +37,7 @@ export function checkSave(v: unknown): SaveData | null {
     && maybe(s.mood, m => key(m, MOODS)) && maybe(s.door, d => Array.isArray(d) && d.length < 3 && d.every(w => key(w, PEOPLE)))
     && maybe(s.sides, a => Array.isArray(a) && a.length === WAVES.length && a.every(w => Array.isArray(w) && w.length > 0 && w.length < 5 && w.every(n => int(n, 0, 3))))
     && maybe(s.perks, p => obj(p) && Object.entries(p).every(([k, n]) => key(k, PERKS) && int(n, 0, PERK_MOST))) && maybe(s.gift, a => Array.isArray(a) && a.length < 3 && a.every(p => key(p, PERKS)))
-    && maybe(s.cut, n => int(n)) && maybe(s.lit, b => typeof b === 'boolean');
+    && maybe(s.cut, n => int(n)) && maybe(s.lit, b => typeof b === 'boolean') && maybe(s.scouted, a => Array.isArray(a) && a.length < 3 && a.every(k => key(k, SCOUTS)));
   if (!ok) return null;
   // Last of all, open it and let it run for a moment.
   try { const g = Game.load(s as unknown as SaveData); g.save(); for (let i = 0; i < 20; i++) g.tick(0.05); return s as unknown as SaveData; } catch { return null; }
