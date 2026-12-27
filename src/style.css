@@ -281,3 +281,38 @@ svg{filter:drop-shadow(0 1.500px 1px #0000004d)}
 #corner svg{overflow:visible}.card small svg{margin-right:1px}@media(max-height:480px){.card small svg{width:11px;height:11px}.card small{letter-spacing:-.02em}}
 @media(max-height:480px) and (max-width:760px){#top .scout{white-space:normal;text-align:left;max-width:212px}#top .scout span{font-size:11px;line-height:1.1}}
 .slots>span small{display:block}@media(max-height:480px) and (max-width:760px){.cast img:nth-of-type(4){display:none}.day .track>b{padding-left:26px;gap:5px}.day .track>b small{font-size:11px}}
+
+/* ---- the building card has its picture beside it */
+#panel:has(.shot){display:grid;grid-template-columns:auto minmax(0,auto);column-gap:14px;align-items:center}.shot{grid-row:1/3;display:grid;place-items:center;width:112px;height:112px;border-radius:14px;border:2px solid var(--line);background:radial-gradient(90% 70% at 50% 45%,#d8f4e4,#4f9c90);box-shadow:inset 0 0 0 2px #fff6}.shot img{width:104px;height:104px;object-fit:contain;filter:drop-shadow(0 4px 3px #0006)}
+
+/* ---- iPhone held sideways: clear of the camera cut-out at the sides and the home bar below, whichever way it is turned */
+:root{--l:env(safe-area-inset-left);--r:env(safe-area-inset-right);--b:env(safe-area-inset-bottom)}
+img,button,canvas{-webkit-touch-callout:none}*{-webkit-tap-highlight-color:#0000}
+footer{left:calc(104px + var(--l));right:calc(104px + var(--r))}.night footer{right:calc(150px + var(--r))}
+.build nav{left:calc(14px + var(--l));right:calc(14px + var(--r))}.shop{padding-left:calc(16px + var(--l));padding-right:calc(16px + var(--r));scroll-padding:0 var(--r) 0 var(--l)}
+@media(max-height:480px){
+  footer{left:calc(82px + var(--l));right:calc(82px + var(--r));padding-bottom:calc(6px + var(--b)*.45)}.night footer{right:calc(132px + var(--r))}#panel.wide{margin-bottom:calc(var(--b)*-.45)}.shop{padding:10px calc(12px + var(--r)) calc(4px + var(--b)*.6) calc(12px + var(--l))}
+  #top{left:calc(50% + 72px);width:min(300px,32vw)}.night #top{left:calc(50% + 62px);width:min(290px,30vw)}#top .scout{white-space:normal;text-align:left;max-width:230px}#top .scout span{line-height:1.1}
+  #modal{padding-bottom:calc(8px + var(--b)*.5)}#modal .scroll{max-height:calc(100dvh - 70px - var(--b)*.5)}
+  .missions{grid-template-columns:repeat(auto-fit,minmax(138px,185px))}.armoury{grid-template-columns:1fr 226px}.racks{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
+  .shot{width:86px;height:86px}.shot img{width:80px;height:80px}.cast{height:min(54vh,24vw,calc((100vw - var(--l) - var(--r))*.25))}
+}
+/* A Safari tab leaves even less height than the installed app. */
+@media(max-height:350px){
+  .sheet{gap:12px}.stats .stat{padding:0}.stat b{font-size:14px}.stats button{margin-top:3px;min-height:38px;padding:3px 10px}.stats .needs{padding-top:3px}.kit>.parch{padding:6px 10px}.sheet .turner img{max-width:104px}
+  .chance .ring{width:52px;height:52px}.chance .ring>span{width:39px;height:39px}.chance b.ring{font-size:14px}.slots{margin-top:3px;padding:4px 14px}.slots>span{height:62px}.slots img{height:42px}.slots>span>b{line-height:58px}.pick{margin-top:4px}.pick button{height:62px}.pick img{height:40px}.item{height:136px}.armoury .parch{padding:6px 10px;gap:2px}.armoury .parch .gun{height:44px}
+  .tally>span{padding:1px 7px}.loot{min-height:86px}.dawn .paper{padding-top:16px}.cards{margin-top:5px}.title h1{font-size:46px}
+}
+@media(max-height:480px) and (max-width:760px){#top{left:calc(50% + 74px);width:200px}.night #top{left:calc(50% + 48px);width:230px}#top .scout{max-width:212px}.missions{grid-template-columns:repeat(auto-fit,minmax(130px,185px))}}
+@media(max-height:480px){.missions{grid-template-columns:repeat(4,minmax(0,185px))}.night #crew{gap:4px;padding-left:6px;padding-right:6px}.night .card>button:first-child{width:58px}#hud:has(#panel:not([hidden]) .shot) #goal{display:none}}
+@media(max-height:350px){#hud:has(#panel:not([hidden]) .shot) .tonight{display:none}}
+@media(max-height:480px) and (max-width:760px){.mission h4{font-size:13px}}
+#toasts div,#top .scout span,.note{text-wrap:balance}#crew:not(.long){-webkit-mask:none;mask:none}
+@media(max-height:480px){
+  .foes{gap:7px;margin-top:8px}.foes .parch{grid-template-columns:66px minmax(0,1fr) auto}.foes .best{display:flex;align-items:center;gap:10px}.foes .best>small{margin:0;max-width:44px;line-height:1.1}.best .who{display:flex;flex-wrap:nowrap;gap:5px}.weak>span{width:52px}
+}
+@media(max-height:480px) and (max-width:760px){.night .card>button:first-child{width:51px}.night #crew{gap:3px}.foes .parch{grid-template-columns:58px minmax(0,1fr) auto}.best .who button:nth-child(n+4){display:none}}
+/* The logo in two layers, because Safari paints the outline over a text shadow. */
+.title h1{position:relative;width:max-content;color:#b0581c;text-shadow:none;-webkit-text-stroke:15px var(--line)}.title h1::after{content:"Scrapline";position:absolute;inset:0;translate:0 -4px;color:#ffd048;-webkit-text-stroke:0}
+@media(max-height:480px){.night #crew{-webkit-mask:none;mask:none;padding-right:13px}}
+@media(pointer:coarse){.power kbd{display:none}}

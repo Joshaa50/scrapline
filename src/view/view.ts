@@ -527,18 +527,20 @@ export class View {
   private drawBars(game: Game) {
     let n = 0;
     const bar = (x: number, h: number, y: number, w: number, k: number, c: number) => {
-      if (n + 2 > MAX_BARS) return;
-      this.put(this.bars, n++, x, h, y, w + 0.06, 0.15, 1, 0x1a1714, this.camera.quaternion);
+      if (n + 3 > MAX_BARS) return;
+      const tall = Math.min(0.2, 0.09 + w * 0.08);
+      this.put(this.bars, n++, x, h, y, w + 0.12, tall + 0.12, 1, 0x0f1f28, this.camera.quaternion);
+      this.put(this.bars, n++, x + 0.01, h, y + 0.01, w, tall, 1, 0x47606c, this.camera.quaternion);
       // Across the screen is along the diagonal of the grid.
       const left = w * (1 - k) / 2 * Math.SQRT1_2;
-      this.put(this.bars, n++, x - left + 0.02, h, y + left + 0.02, w * k, 0.09, 1, c, this.camera.quaternion);
+      this.put(this.bars, n++, x - left + 0.02, h, y + left + 0.02, w * k, tall, 1, c, this.camera.quaternion);
     };
     for (const z of game.zombies) if (z.hp < z.max || z.kind === 'boss') bar(z.x, z.kind === 'boss' ? 3.6 : z.kind === 'brute' ? 2.1 : 1.6, z.y, z.kind === 'boss' ? 2.2 : 0.7, z.hp / z.max, 0xd6452f);
     for (const b of game.buildings) {
       if (b.hp <= 0 && !b.doing || isFlat(b.kind)) continue;
-      const max = maxHp(b.kind, b.level), c = game.center(b), w = BUILDINGS[b.kind].size * 0.8, h = isLine(b.kind) ? 1.6 : b.level < 1 ? 1.9 : b.kind === 'core' ? 3.6 : b.kind === 'farm' ? 1.7 : b.kind === 'barge' || b.kind === 'juke' || b.kind === 'flood' ? 2.1 : 2.9;
-      if (b.hp < max && b.hp > 0) bar(c.x, h, c.y, w, b.hp / max, b.hp < max * 0.3 ? 0xe06a3a : 0x9fbf5a);
-      if (b.doing) bar(c.x, h + 0.35, c.y, w, 1 - b.work / b.total, 0xffc23a);
+      const max = maxHp(b.kind, b.level), c = game.center(b), w = Math.min(1.5, BUILDINGS[b.kind].size * 0.6), h = isLine(b.kind) ? 1.6 : b.level < 1 ? 1.9 : b.kind === 'core' ? 3.6 : b.kind === 'farm' ? 1.7 : b.kind === 'barge' || b.kind === 'juke' || b.kind === 'flood' ? 2.1 : 2.9;
+      if (b.hp < max && b.hp > 0) bar(c.x, h, c.y, w, b.hp / max, b.hp < max * 0.3 ? 0xff6a3a : 0x8ee04a);
+      if (b.doing) bar(c.x, h + 0.35, c.y, w, 1 - b.work / b.total, 0xffb52a);
     }
     for (const w of game.wild) if (w.total) { const s = WILD[w.kind].size; bar(w.x + s / 2, 2, w.y + s / 2, 1, 1 - w.left / w.total, 0xffc23a); }
     this.done(this.bars, n);
