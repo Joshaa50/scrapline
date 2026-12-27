@@ -3,49 +3,52 @@ import type { Kind } from './data.ts';
 
 // ---------------------------------------------------------------- weapons
 
-export type Class = 'rifle' | 'nails' | 'shotgun' | 'scope' | 'soda' | 'coil' | 'torch' | 'flares';
-export const CLASSES: Record<Class, { name: string; range: number; every: number; damage: number; targets: number; splash: number; look: 'gun' | 'heavy' | 'arc' | 'fire' }> = {
-  rifle: { name: 'Rifle', range: 8.5, every: 0.6, damage: 8, targets: 1, splash: 0, look: 'gun' },
-  nails: { name: 'Rapid fire', range: 7.5, every: 0.3, damage: 3.8, targets: 1, splash: 0, look: 'gun' },
-  shotgun: { name: 'Shotgun', range: 6, every: 1, damage: 7.5, targets: 4, splash: 0, look: 'gun' },
-  scope: { name: 'Long range', range: 14, every: 1.8, damage: 27, targets: 1, splash: 0, look: 'heavy' },
-  soda: { name: 'Blaster', range: 7.5, every: 0.5, damage: 6.8, targets: 1, splash: 0, look: 'gun' },
-  coil: { name: 'Electric', range: 7.5, every: 0.9, damage: 6, targets: 3, splash: 0, look: 'arc' },
-  torch: { name: 'Fire', range: 5.5, every: 0.4, damage: 4.2, targets: 5, splash: 0, look: 'fire' },
-  flares: { name: 'Launcher', range: 10, every: 2.2, damage: 14, targets: 1, splash: 1.7, look: 'heavy' },
+export type Class = 'sniper' | 'assault' | 'pistol' | 'flame' | 'rocket' | 'shotgun';
+/** `damage` is one bullet, pellet, rocket or lick of flame. `rate` is roughly how many of those land in a second, for comparing one type with another. */
+export const CLASSES: Record<Class, { name: string; hint: string; range: number; every: number; damage: number; rate: number; splash: number; look: Class }> = {
+  sniper: { name: 'Sniper rifle', hint: 'One big shot at the toughest zombie in range. It goes right through, and hits others in line.', range: 14, every: 2, damage: 30, rate: 0.6, splash: 0, look: 'sniper' },
+  assault: { name: 'Assault rifle', hint: 'Quick bursts of four, all at the same zombie.', range: 8.5, every: 1.3, damage: 4.4, rate: 3.1, splash: 0, look: 'assault' },
+  pistol: { name: 'Pistol', hint: 'Steady single shots. The only one light enough to fire while running between roofs.', range: 7.5, every: 0.45, damage: 6.2, rate: 2.2, splash: 0, look: 'pistol' },
+  flame: { name: 'Flamethrower', hint: 'A stream of fire at close range. Everything in front of it burns, and keeps burning.', range: 5.5, every: 0.15, damage: 1.35, rate: 15, splash: 0, look: 'flame' },
+  rocket: { name: 'Rocket launcher', hint: 'A slow rocket for the biggest crowd. The blast throws them back.', range: 10.5, every: 3, damage: 25, rate: 0.62, splash: 2, look: 'rocket' },
+  shotgun: { name: 'Shotgun', hint: 'Eight pellets that spread out. Terrible news up close, and it knocks zombies back.', range: 6, every: 1.15, damage: 3.4, rate: 10, splash: 0, look: 'shotgun' },
 };
+export const CLASS_KEYS = Object.keys(CLASSES) as Class[];
+export const BURST = { shots: 4, gap: 0.09 }, PELLETS = { n: 8, wide: 0.34, push: 0.3, far: 0.5 }, PIERCE = { most: 3, keeps: 0.6, wide: 0.45 }, CONE = { wide: 0.42, most: 6 }, BURN = { time: 3, part: 0.35 };
 export type Model = 'postal' | 'orchard' | 'parade' | 'nailer' | 'stapler' | 'sewing' | 'farmgate' | 'doorbell' | 'thunder' | 'fairground' | 'lighthouse' | 'quietone' | 'fizzer' | 'cola' | 'geyser' | 'jumpstart' | 'toaster' | 'pylon' | 'brulee' | 'barbecue' | 'dragon' | 'flare' | 'bonfire' | 'newyear';
 /** `rarity` runs from 0, common, to 3, supreme. */
 export const MODELS: Record<Model, { name: string; cls: Class; rarity: number; text: string }> = {
-  postal: { name: 'First Class', cls: 'rifle', rarity: 0, text: 'Standard issue for difficult postal routes.' },
-  orchard: { name: 'Apple Picker', cls: 'rifle', rarity: 1, text: 'It never did get many apples down in one piece.' },
-  parade: { name: 'Sunday Best', cls: 'rifle', rarity: 3, text: 'Only ever used on parades. Making up for lost time.' },
-  nailer: { name: 'Shelf Fitter', cls: 'nails', rarity: 0, text: 'Puts up shelves. Puts down zombies.' },
-  stapler: { name: 'Office Stapler', cls: 'nails', rarity: 1, text: 'Somebody in accounts took things much too far.' },
-  sewing: { name: 'Singing Needle', cls: 'nails', rarity: 2, text: 'Part sewing machine. Nobody can say which part.' },
+  postal: { name: 'First Class', cls: 'assault', rarity: 0, text: 'Standard issue for difficult postal routes.' },
+  orchard: { name: 'Apple Picker', cls: 'assault', rarity: 1, text: 'It never did get many apples down in one piece.' },
+  parade: { name: 'Sunday Best', cls: 'assault', rarity: 3, text: 'Only ever used on parades. Making up for lost time.' },
+  nailer: { name: 'Shelf Fitter', cls: 'assault', rarity: 0, text: 'Puts up shelves. Puts down zombies.' },
+  stapler: { name: 'Office Stapler', cls: 'assault', rarity: 1, text: 'Somebody in accounts took things much too far.' },
+  sewing: { name: 'Singing Needle', cls: 'assault', rarity: 2, text: 'Part sewing machine. Nobody can say which part.' },
   farmgate: { name: 'Farm Gate', cls: 'shotgun', rarity: 0, text: 'Hung over a farmhouse door for sixty years.' },
   doorbell: { name: 'The Doorbell', cls: 'shotgun', rarity: 1, text: 'It lets them know you are in.' },
   thunder: { name: 'Bad Weather', cls: 'shotgun', rarity: 2, text: 'You hear it a second after you see it.' },
-  fairground: { name: 'Coconut Shy', cls: 'scope', rarity: 1, text: 'The sights are bent. You learn to like it.' },
-  lighthouse: { name: 'Lighthouse', cls: 'scope', rarity: 2, text: 'Finds things in the dark that wish it had not.' },
-  quietone: { name: 'The Quiet One', cls: 'scope', rarity: 3, text: 'It says very little, once.' },
-  fizzer: { name: 'Fizzer', cls: 'soda', rarity: 0, text: 'Shake well before use. Then stand well back.' },
-  cola: { name: 'Bottle Bank', cls: 'soda', rarity: 1, text: 'Recycles forty bottles a minute, at speed.' },
-  geyser: { name: 'Old Reliable', cls: 'soda', rarity: 2, text: 'Goes off every single time, ready or not.' },
-  jumpstart: { name: 'Jump Leads', cls: 'coil', rarity: 1, text: 'Red to positive, black to zombie.' },
-  toaster: { name: 'Bathroom Toaster', cls: 'coil', rarity: 2, text: 'Every warning label has been peeled off.' },
-  pylon: { name: 'Little Pylon', cls: 'coil', rarity: 3, text: 'It hums when it is happy.' },
-  brulee: { name: 'Pudding Torch', cls: 'torch', rarity: 1, text: 'For a crisp and even finish.' },
-  barbecue: { name: 'Long Weekend', cls: 'torch', rarity: 2, text: 'Everybody is invited. Nobody leaves hungry.' },
-  dragon: { name: 'Dragon Kite', cls: 'torch', rarity: 3, text: 'It started out as a kite.' },
-  flare: { name: 'Lost at Sea', cls: 'flares', rarity: 1, text: 'Meant for calling for help. This also helps.' },
-  bonfire: { name: 'Village Fete', cls: 'flares', rarity: 2, text: 'Banned by three parish councils.' },
-  newyear: { name: 'Midnight', cls: 'flares', rarity: 3, text: 'Ten, nine, eight. That is usually enough.' },
+  fairground: { name: 'Coconut Shy', cls: 'sniper', rarity: 1, text: 'The sights are bent. You learn to like it.' },
+  lighthouse: { name: 'Lighthouse', cls: 'sniper', rarity: 2, text: 'Finds things in the dark that wish it had not.' },
+  quietone: { name: 'The Quiet One', cls: 'sniper', rarity: 3, text: 'It says very little, once.' },
+  fizzer: { name: 'Fizzer', cls: 'pistol', rarity: 0, text: 'Small, loud, and always a little bit fizzy.' },
+  cola: { name: 'Bottle Bank', cls: 'pistol', rarity: 1, text: 'Recycles its empties, one at a time.' },
+  geyser: { name: 'Old Reliable', cls: 'pistol', rarity: 2, text: 'Goes off every single time, ready or not.' },
+  jumpstart: { name: 'Jump Start', cls: 'pistol', rarity: 1, text: 'Wakes the whole street up in one go.' },
+  toaster: { name: 'The Toaster', cls: 'pistol', rarity: 2, text: 'Pops up twice a second, nicely browned.' },
+  pylon: { name: 'Little Pylon', cls: 'pistol', rarity: 3, text: 'It hums when it is happy.' },
+  brulee: { name: 'Pudding Torch', cls: 'flame', rarity: 1, text: 'For a crisp and even finish.' },
+  barbecue: { name: 'Long Weekend', cls: 'flame', rarity: 2, text: 'Everybody is invited. Nobody leaves hungry.' },
+  dragon: { name: 'Dragon Kite', cls: 'flame', rarity: 3, text: 'It started out as a kite.' },
+  flare: { name: 'Lost at Sea', cls: 'rocket', rarity: 1, text: 'Meant for calling for help. This also helps.' },
+  bonfire: { name: 'Village Fete', cls: 'rocket', rarity: 2, text: 'Banned by three parish councils.' },
+  newyear: { name: 'Midnight', cls: 'rocket', rarity: 3, text: 'Ten, nine, eight. That is usually enough.' },
 };
 export const MODEL_KEYS = Object.keys(MODELS) as Model[];
 export interface Weapon { id: number; model: Model; stars: number }
 export const MAX_STARS = 5;
 export const punch = (w: Weapon) => CLASSES[MODELS[w.model].cls].damage * [1, 1.35, 1.85, 2.6][MODELS[w.model].rarity] * 1.32 ** (w.stars - 1);
+/** Damage over time, so different types can be compared. */
+export const force = (w: Weapon) => punch(w) * CLASSES[MODELS[w.model].cls].rate;
 export const starCost = (w: Weapon) => Math.round((6 + 5 * MODELS[w.model].rarity) * 1.9 ** (w.stars - 1));
 /** Taking one apart gives back most of the parts put into it. */
 export const scrapValue = (w: Weapon) => { let n = 4 + 4 * MODELS[w.model].rarity; for (let s = 1; s < w.stars; s++) n += Math.round(starCost({ ...w, stars: s }) * 0.7); return n; };

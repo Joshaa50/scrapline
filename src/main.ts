@@ -4,7 +4,7 @@ import { packSave, readSave } from './sim/backup.ts';
 import { Editor } from './sim/edit.ts';
 import { Forecast, outlook } from './sim/forecast.ts';
 import { Game } from './sim/game.ts';
-import type { Building, Mission, SaveData, Spot, Wild } from './sim/game.ts';
+import type { Building, Mission, SaveData, Spot, Wild, Look } from './sim/game.ts';
 import { PEOPLE, ROOFS } from './sim/crew.ts';
 import type { Survivor, Weapon, Who } from './sim/crew.ts';
 import { DX, DY } from './sim/grid.ts';
@@ -464,12 +464,13 @@ function lay() {
   }
 }
 
-const SHOTS = { gun: 'turret', arc: 'arc', heavy: 'crew', fire: '', spit: '' };
+/** Most shots have a sound with the same name. */
+const SHOTS: Partial<Record<Look, string>> = { heavy: 'crew', fire: '', spit: '' };
 const CALLS = ['', 'Here they come', 'Another wave', 'Final wave'];
 function events() {
   for (const e of game.events) {
     if (e.t === 'toast') toast(e.text, e.bad);
-    else if (e.t === 'shot') play(SHOTS[e.look]);
+    else if (e.t === 'shot') play(SHOTS[e.look] ?? e.look);
     else if (e.t === 'power') { const c = game.crew.find(c => c.id === e.who)!, p = view.headOf(c); shout(e.who, p.x, p.y - 26); play('power'); }
     else if (e.t === 'gold') { const p = view.project(e.x, 1.4, e.y); gain(e.n, p.x, p.y); play('loot'); }
     else if (e.t === 'wave') { banner(CALLS[e.n], e.n === 3 ? 'red' : ''); play('wave'); }

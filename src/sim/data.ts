@@ -23,7 +23,7 @@ export const checkpointFor = (day: number) => Math.max(1, Math.floor(day / CHECK
 export type Weather = 'sun' | 'rain' | 'fog' | 'heat' | 'snow' | 'storm';
 export const WEATHER: Record<Weather, { name: string; hint: string }> = {
   sun: { name: 'Clear', hint: 'Good weather. Make the most of the day.' },
-  rain: { name: 'Rain', hint: 'Fire does half as much damage. Electricity does more.' },
+  rain: { name: 'Rain', hint: 'Fire does half as much damage. Arc coils do more.' },
   fog: { name: 'Fog', hint: 'Nobody can shoot as far tonight.' },
   heat: { name: 'Heatwave', hint: 'The zombies are quicker tonight.' },
   snow: { name: 'Snow', hint: 'The zombies are slower tonight.' },
@@ -147,7 +147,7 @@ export const GUNS: Record<GunKind, { range: number; every: number; damage: numbe
   mortar: { range: 13, every: 2.4, damage: 26, targets: 1, splash: 1.9 },
   arc: { range: 7, every: 0.8, damage: 11, targets: 4, splash: 0 },
   sniper: { range: 17, every: 1.8, damage: 75, targets: 1, splash: 0 },
-  flamer: { range: 5.5, every: 0.4, damage: 9, targets: 9, splash: 0 },
+  flamer: { range: 5.5, every: 0.15, damage: 3.3, targets: 9, splash: 0 },
   rocket: { range: 18, every: 3.6, damage: 90, targets: 1, splash: 2.7 },
 };
 export const isGun = (k: Kind): k is GunKind => k in GUNS;
@@ -253,7 +253,8 @@ export const CHAPTERS: { name: string; boss: string; bossHint: string; hp: numbe
 ];
 /** What each kind is weak to. Survivors carrying one of these hit it harder. */
 export const WEAK: Record<ZKind, Class[]> = {
-  walker: ['torch', 'flares'], runner: ['nails', 'shotgun'], brute: ['scope', 'torch'], looter: ['rifle', 'soda'], spitter: ['rifle', 'scope'], leaper: ['shotgun', 'coil'], plated: ['coil', 'flares'], bloater: ['scope', 'soda'], loner: ['rifle', 'torch'], sweeper: ['shotgun', 'flares'], climber: ['nails', 'shotgun'], digger: ['coil', 'soda'], jammer: ['scope', 'rifle'], boss: ['soda', 'nails'],
+  walker: ['flame', 'rocket'], runner: ['assault', 'shotgun'], brute: ['sniper', 'flame'], looter: ['pistol', 'assault'], spitter: ['assault', 'sniper'], leaper: ['shotgun', 'pistol'], plated: ['sniper', 'rocket'], bloater: ['sniper', 'pistol'],
+  loner: ['assault', 'flame'], sweeper: ['shotgun', 'rocket'], climber: ['pistol', 'shotgun'], digger: ['flame', 'rocket'], jammer: ['sniper', 'assault'], boss: ['rocket', 'assault'],
 };
 export const SUITS = 1.4;
 
@@ -307,7 +308,7 @@ export const TIPS: Record<ZKind, string> = {
   spitter: 'Spitters hit from a distance. Survivors in watchtowers can reach them first.', leaper: 'Leapers jump a single fence. Make it two thick on that side.',
   plated: 'Gun turrets barely scratch plated zombies. Mortars, arc coils and survivors do better.', bloater: 'Bloaters blow up. Shoot them far out, from a watchtower or with a mortar.',
   loner: 'Loners cannot hear a jukebox. Put a fence or a tower on that side too.', sweeper: 'Sweepers clear traps away. Put a tower near your traps, to stop them on the way in.',
-  climber: 'Climbers go for your watchtowers. Put a gun or a fence beside each one.', digger: 'Diggers tunnel under fences. Dig a trench in front of the fence on that side.', jammer: 'Jammers stop your guns. Put somebody with a rifle or long range on that side.',
+  climber: 'Climbers go for your watchtowers. Put a gun or a fence beside each one.', digger: 'Diggers tunnel under fences. Dig a trench in front of the fence on that side.', jammer: 'Jammers stop your guns. Put somebody with a sniper or assault rifle on that side.',
   boss: 'Save your grenades, kegs and powers for the boss.',
 };
 

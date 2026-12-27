@@ -361,3 +361,10 @@ footer{left:calc(104px + var(--l));right:calc(104px + var(--r))}.night footer{ri
 /* Hurt in the night. */
 .fell{display:flex;align-items:center;justify-content:center;gap:4px}.fell img{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#f3dfb4;border:2px solid #c8442e;margin-right:-10px}.fell span{margin-left:14px;text-align:left}
 @media(max-height:480px){.fell img{width:26px;height:26px}}
+/* Weapons in six groups. */
+.racks h4{grid-column:1/-1;margin:4px 0 -2px;font:400 16px/1.1 var(--head);color:#fff3d0;text-align:left}
+.armoury>.parch{position:sticky;top:0}.racks button .gun{width:100%;height:64px;object-fit:contain}
+@media(max-height:480px){.armoury .tale{display:block;font-size:11.5px;line-height:1.2;margin:0}.racks button .gun{height:52px}.armoury>.parch>.note{display:none}.armoury>.parch>.gun{height:50px!important}}
+.arm small{display:block;margin:-3px 0 3px;font-weight:800;opacity:.8}
+@media(max-height:480px){.foes .weak small{font-size:10px;letter-spacing:-.2px}}
+@media(max-height:360px){.armoury>.parch>.gun{display:none}}

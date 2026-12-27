@@ -4,7 +4,7 @@ import {
   buildHours, cardSize, chanceOf, chapterOf, checkpointFor, firstLevel, isBossNight, isDecor, isFlat, isGun, isLine, isQuick, isSupply, isTripDay, lanternGold, makes, maxHp, omenOf, power, pressure, rankNeeds, storeHolds, topLevel, unlocksAt, upgradeCost,
   waveMix, waveSides, waveSize, zombieHp, zombieHurt, DIG, JAM, RATTLE, SCOUTS, SCOUT_KEYS, SCOUT_TWO, SWEEPS, scoutShare, HURT, HURT_LESS, nursing, sickBeds } from './data.ts';
 import type { Bag, Item, Kind, MissionKind, Mood, Omen, Perk, Scout, Toss, Trait, Weather, WildKind, ZKind } from './data.ts';
-import { HELP, TEAM, HUSH, NET, SMELL, BRACE, WOUND, SHINE, BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
+import { HELP, TEAM, HUSH, NET, SMELL, BRACE, WOUND, SHINE, BEDS, CHILL, CLASSES, ENCORE, GROWS, MAX_SKILL, MAX_STARS, MODELS, MODEL_KEYS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, RUN, STAT_KEYS, WHO, BURN, BURST, CONE, PELLETS, PIERCE, force, punch, scrapValue, seesFurther, starCost, xpNeeds } from './crew.ts';
 import type { Class, Model, Stat, Survivor, Weapon, Who } from './crew.ts';
 import { DX, DY, Rng, downhill, flowField, moveCircle } from './grid.ts';
 
@@ -34,6 +34,8 @@ export interface Zombie {
   /** Set while a leaper is in the air: where from, where to, and how far through it is. */
   /** Seconds left of moving slowly. */
   cold?: number;
+  /** On fire: seconds left, damage a second, and who lit it. */
+  burn?: { left: number; t: number; n: number; by?: Kind | Who };
   leap?: { x0: number; y0: number; x1: number; y1: number; k: number; /** Under the ground, not through the air. */ dig?: boolean };
 }
 export interface Mission {
@@ -49,8 +51,12 @@ export interface Mission {
 export interface Wild { id: number; kind: WildKind; x: number; y: number; left: number; total: number }
 /** One thing out of a bag. */
 export interface Card { what: Item | Toss | 'weapon'; n: number; rarity: number; model?: Model }
+/** How a shot looks and sounds. The last three are for powers and spitters. */
+export type Look = Class | 'turret' | 'mortar' | 'arc' | 'fire' | 'heavy' | 'spit';
+export interface Shell { id: number; kind: 'rocket' | 'mortar'; x0: number; y0: number; x1: number; y1: number; /** From 0 to 1 on its way. */ k: number; time: number; z: Zombie; n: number; r: number; by: Who | Kind; cls?: Class }
+const ROCKET_SPEED = 13;
 export type GameEvent =
-  | { t: 'shot'; x0: number; y0: number; x1: number; y1: number; look: 'gun' | 'arc' | 'fire' | 'heavy' | 'spit'; who?: Who }
+  | { t: 'shot'; x0: number; y0: number; x1: number; y1: number; look: Look; who?: Who; /** Where each pellet of a shotgun, or each zombie in line, was hit. */ ends?: [number, number][] }
   | { t: 'power'; who: Who; x: number; y: number }
   | { t: 'boom'; x: number; y: number; r: number } | { t: 'hit' | 'levelup'; x: number; y: number } | { t: 'smash'; id: number; x: number; y: number; dead: boolean }
   | { t: 'die'; id: number; x: number; y: number; /** What it was, when it was killed and not just gone in the morning. */ kind?: ZKind }
@@ -141,6 +147,10 @@ export class Game {
   /** The zombie everyone is aiming at, and the seconds left. */
   mark: { z: Zombie; left: number } | null = null;
   private encore = 0;
+  /** Rockets and mortar shells on their way. They follow whatever they were fired at. */
+  shells: Shell[] = [];
+  /** Bullets left in the burst each person is firing. */
+  private rounds = new Map<Who, number>();
   /** Seconds left of each power that lasts. */
   smell = 0; braced = 0; wound = 0; shine = 0;
   private think = 0;
@@ -692,7 +702,7 @@ export class Game {
       if (h.boss && w === WAVES.length - 1) this.queue.push({ kind: 'boss', side: this.sides[w][0], at: w * 1000 + 2 });
     });
     this.queue.sort((a, b) => a.at - b.at);
-    this.dark = true; this.nightTime = 0; this.wave = 0; this.next = READY; this.fallen = []; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = this.smell = this.braced = this.wound = this.shine = 0; this.fires = [];
+    this.dark = true; this.shells = []; this.rounds.clear(); this.nightTime = 0; this.wave = 0; this.next = READY; this.fallen = []; this.lost = 0; this.tonight = 0; this.tally.clear(); this.encore = this.smell = this.braced = this.wound = this.shine = 0; this.fires = [];
     for (const k in this.waits) this.waits[k as Toss] = 0;
     let bare = 0;
     for (const c of this.crew) c.kills = 0;
@@ -750,13 +760,15 @@ export class Game {
     this.separate();
     this.tickGuns(dt);
     if (this.report) return;
+    this.tickShells(dt);
+    if (this.report) return;
     this.zombies = this.zombies.filter(z => z.hp > 0);
     if (this.wave >= WAVES.length && !this.queue.length && !this.zombies.length || this.nightTime > LONGEST) this.dawn(true);
   }
   /** The morning after, whether the main house stood or not. */
   private dawn(held: boolean) {
     for (const z of this.zombies) this.events.push({ t: 'die', id: z.id, x: z.x, y: z.y });
-    this.zombies = []; this.queue = []; this.fires = []; this.dark = false; this.hour = 0; this.mark = null;
+    this.zombies = []; this.queue = []; this.fires = []; this.shells = []; this.dark = false; this.hour = 0; this.mark = null;
     const from = this.breach.indexOf(Math.max(...this.breach)), worst = ZKINDS.reduce((a, k) => (this.harm[k] ?? 0) > (this.harm[a] ?? 0) ? k : a);
     const bare = this.guard.filter(c => !c.loaded).length, tip = bare ? `${bare === 1 ? 'One person' : `${bare} people`} had no ammo. Send somebody to look for some, or build an ammo bench.` : this.guard.some(c => c.hungry) ? 'Hungry people fight badly. Look for food, or build a garden.' : TIPS[worst];
     const day = this.day, all = [...this.tally].reduce((a, [, t]) => a + t.dealt, 0) || 1;
@@ -986,14 +998,14 @@ export class Game {
       moveCircle(this.solid, b, ux * k, uy * k, ZOMBIES[b.kind].r);
     }
   }
-  private damage(z: Zombie, n: number, by?: Kind | Who) {
+  /** `soft` leaves out the flash and the splash, for flames. */
+  private damage(z: Zombie, n: number, by?: Kind | Who, soft = false) {
     if (z.hp <= 0) return;
     if (by === 'turret' && this.has(z, 'plated')) n *= PLATED_TAKES;
     if (this.floods.some(f => Math.hypot(f.x - z.x, f.y - z.y) < FLOOD.range)) n *= FLOOD.more;
     if (this.smell > 0) n *= SMELL.more;
     if (by) { const name = by in PEOPLE ? PEOPLE[by as Who].name : BUILDINGS[by as Kind].name, t = this.tally.get(name) ?? { dealt: 0, kills: 0 }; t.dealt += Math.min(n, z.hp); if (n >= z.hp) t.kills++; this.tally.set(name, t); }
-    z.hp -= n; z.hurt = 0.15;
-    this.events.push({ t: 'hit', x: z.x, y: z.y });
+    z.hp -= n; if (!soft) { z.hurt = 0.15; this.events.push({ t: 'hit', x: z.x, y: z.y }); }
     if (z.hp > 0) return;
     this.kills++; this.tonight++;
     if (by && by in PEOPLE) this.crew.find(c => c.id === by)!.kills++;
@@ -1016,7 +1028,7 @@ export class Game {
 
   /** Bases from before there was a limit can have more than a team. Whoever is not busy goes to rest, the least use first. */
   private trim() {
-    const spare = this.crew.filter(c => !c.job).sort((a, b) => +!!b.hurt - +!!a.hurt || this.hits(a) - this.hits(b));
+    const spare = this.crew.filter(c => !c.job).sort((a, b) => +!!b.hurt - +!!a.hurt || this.hits(a) * CLASSES[this.classOf(a)].rate - this.hits(b) * CLASSES[this.classOf(b)].rate);
     const was = this.crew.length;
     for (const c of spare) if (this.crew.length > TEAM) this.lie(c);
     const n = was - this.crew.length;
@@ -1054,7 +1066,7 @@ export class Game {
   /** How much use somebody would be against what is coming tonight. */
   worth(c: Survivor) {
     const h = this.horde(), cls = this.classOf(c), fit = ZKINDS.reduce((a, k) => a + (WEAK[k].includes(cls) ? h[k] : 0), 0) / Math.max(1, h.total), w = CLASSES[cls];
-    return c.hurt ? 0 : punch(this.gun(c)) * w.targets ** 0.5 * (w.splash ? 1.8 : 1) / w.every * w.range ** 0.5 * 1.1 ** (c.level - 1) * (1 + 0.08 * this.stat(c, 'weapons')) * (1 + (SUITS - 1) * fit) * (c.level >= POWER_LEVEL ? 1.25 : 1);
+    return c.hurt ? 0 : force(this.gun(c)) * w.range ** 0.5 * 1.1 ** (c.level - 1) * (1 + 0.08 * this.stat(c, 'weapons')) * (1 + (SUITS - 1) * fit) * (c.level >= POWER_LEVEL ? 1.25 : 1);
   }
   /** Fills the team with whoever is best for tonight. Anyone who is busy stays. */
   pickTeam() {
@@ -1128,7 +1140,7 @@ export class Game {
   /** How hard somebody hits, before their weapon counts. */
   private might(c: Survivor) { return 1.1 ** (c.level - 1) * (1 + 0.05 * this.perk('aim')) * this.helped.fight * (1 + 0.08 * this.stat(c, 'weapons')) * (c.hungry ? 0.6 : 1) * (c.loaded ? 1 : 0.3); }
   hits(c: Survivor) { return punch(this.gun(c)) * this.might(c); }
-  private sky(look: string) { return look === 'fire' && this.weather === 'rain' ? 0.5 : look === 'arc' && (this.weather === 'rain' || this.weather === 'storm') ? this.weather === 'storm' ? 1.6 : 1.3 : 1; }
+  private sky(look: string) { return (look === 'fire' || look === 'flame') && this.weather === 'rain' ? 0.5 : look === 'arc' && (this.weather === 'rain' || this.weather === 'storm') ? this.weather === 'storm' ? 1.6 : 1.3 : 1; }
 
   private tickCrew(dt: number) {
     for (const c of this.crew) {
@@ -1144,20 +1156,76 @@ export class Game {
     for (const c of this.guard) {
       const p = PEOPLE[c.id], w = CLASSES[this.classOf(c)];
       c.charge = Math.min(1, c.charge + dt / POWERS[p.power].wait * this.cheer * (1 + 0.08 * this.perk('powers')) * (1 + 0.06 * this.stat(c, 'morale')));
-      if (c.go || (c.t -= this.encore > 0 ? dt * 2 : dt) > 0) continue;
+      const cls = this.classOf(c);
+      // Only a pistol can be fired on the run.
+      if (c.go && cls !== 'pistol' || (c.t -= this.encore > 0 ? dt * 2 : dt) > 0) continue;
       const far = this.reach(c), dist = (z: Zombie) => Math.hypot(z.x - c.x, z.y - c.y);
       const near = this.aimed(this.zombies.filter(z => z.hp > 0 && dist(z) < far).sort((a, b) => dist(a) - dist(b)));
-      if (!near.length) { c.t = 0.15; c.idle += 0.15; continue; }
+      if (!near.length) { c.t = 0.15; c.idle += 0.15; this.rounds.delete(c.id); continue; }
       const spot = c.watch; if (spot && !marked?.(near[0])) { const by = (z: Zombie) => Math.hypot(z.x - spot.x, z.y - spot.y) < WATCH ? 0 : 1; near.sort((a, b) => by(a) - by(b)); }
-      c.t = w.every; c.idle = 0;
-      const cls = this.classOf(c), first = w.splash && !marked?.(near[0]) && !spot ? this.crowd(near, w.splash) : near[0], n = this.hits(c) * this.sky(w.look);
+      const free = !marked?.(near[0]) && !spot, first = free && w.splash ? this.crowd(near, w.splash) : free && cls === 'sniper' ? near.reduce((a, z) => z.hp > a.hp ? z : a) : near[0];
+      // Whatever is left over from the last frame counts towards the next shot.
+      let wait = w.every;
+      if (cls === 'assault') { const left = (this.rounds.get(c.id) ?? BURST.shots) - 1; this.rounds.set(c.id, left || BURST.shots); wait = left ? BURST.gap : w.every - BURST.gap * (BURST.shots - 1); }
+      c.t = Math.max(-0.1, c.t) + wait; c.idle = 0;
       c.aim = Math.atan2(first.y - c.y, first.x - c.x);
-      for (const z of w.splash ? [first] : near.slice(0, w.targets)) {
-        this.events.push({ t: 'shot', x0: c.x, y0: c.y, x1: z.x, y1: z.y, look: w.look, who: c.id });
-        if (w.splash) this.blast(z.x, z.y, w.splash, n, c.id, cls); else this.damage(z, WEAK[z.kind].includes(cls) ? n * SUITS : n, c.id);
-      }
+      this.fire(cls, { x: c.x, y: c.y }, first, near, this.hits(c) * this.sky(w.look), c.id, cls, w.splash);
     }
     if (this.auto && (this.think -= dt) <= 0) { this.think = 0.8; this.decide(); }
+  }
+  /** One shot of a type of weapon, from a person or from a building. */
+  private fire(look: Look, from: Spot, first: Zombie, near: Zombie[], n: number, by: Who | Kind, cls?: Class, splash = 0) {
+    const shot = (x1: number, y1: number, ends?: [number, number][]) => this.events.push({ t: 'shot', x0: from.x, y0: from.y, x1, y1, look, who: by in PEOPLE ? by as Who : undefined, ends });
+    const hit = (z: Zombie, k = 1, soft = false) => this.damage(z, (cls && WEAK[z.kind].includes(cls) ? n * SUITS : n) * k, by, soft);
+    const aim = Math.atan2(first.y - from.y, first.x - from.x), dist = (z: Zombie) => Math.hypot(z.x - from.x, z.y - from.y), off = (z: Zombie) => angleDiff(Math.atan2(z.y - from.y, z.x - from.x), aim);
+    if (look === 'rocket' || look === 'mortar') {
+      shot(first.x, first.y);
+      const time = look === 'mortar' ? 0.9 : Math.max(0.18, dist(first) / ROCKET_SPEED);
+      this.shells.push({ id: this.nextId++, kind: look, x0: from.x, y0: from.y, x1: first.x, y1: first.y, k: 0, time, z: first, n, r: splash, by, cls });
+    } else if (look === 'sniper') {
+      // Everything standing close to the line, nearest first, and always the one it was aimed at.
+      const line = near.filter(z => z === first || Math.abs(off(z)) < 1 && Math.abs(Math.sin(off(z))) * dist(z) < PIERCE.wide).sort((a, b) => dist(a) - dist(b)), hits = [first, ...line.filter(z => z !== first).slice(0, PIERCE.most - 1)];
+      const last = hits.reduce((a, z) => dist(z) > dist(a) ? z : a);
+      shot(last.x, last.y, hits.map(z => [z.x, z.y])); hits.forEach((z, i) => hit(z, i ? PIERCE.keeps : 1));
+    } else if (look === 'shotgun') {
+      const far = CLASSES.shotgun.range * 1.15, ends: [number, number][] = [], took = new Map<Zombie, number>();
+      for (let i = 0; i < PELLETS.n; i++) {
+        const a = aim + ((i + 0.5) / PELLETS.n * 2 - 1) * PELLETS.wide, dx = Math.cos(a), dy = Math.sin(a);
+        let best: Zombie | null = null, d = 1e9;
+        for (const z of near) { const x = z.x - from.x, y = z.y - from.y, along = x * dx + y * dy; if (along > 0 && along < d && Math.abs(x * dy - y * dx) < ZOMBIES[z.kind].r + 0.2) { best = z; d = along; } }
+        const at = best ? d : far; ends.push([from.x + dx * at, from.y + dy * at]);
+        if (best) took.set(best, (took.get(best) ?? 0) + 1 - PELLETS.far * Math.min(1, d / far));
+      }
+      shot(first.x, first.y, ends);
+      for (const [z, k] of took) { hit(z, k); this.shove(z, from, PELLETS.push * Math.min(1.5, k)); }
+    } else if (look === 'flame') {
+      shot(first.x, first.y);
+      const most = by === 'flamer' ? 9 : CONE.most;
+      for (const z of near.filter(z => z === first || Math.abs(off(z)) < CONE.wide || dist(z) < 1).slice(0, most)) {
+        hit(z, 1, true);
+        const each = n / CLASSES.flame.every * BURN.part; if (z.hp > 0) z.burn = { left: BURN.time, t: z.burn?.t ?? 0.5, n: Math.max(z.burn && z.burn.left > 0 ? z.burn.n : 0, by === 'flamer' ? each * 0.3 : each), by };
+      }
+    } else { shot(first.x, first.y); hit(first); }
+  }
+  /** Knocked back, though never through a fence. Brutes and bosses are too heavy. */
+  private shove(z: Zombie, from: Spot, far: number) {
+    if (z.hp <= 0 || z.leap || z.kind === 'boss' || z.kind === 'brute') return;
+    const dx = z.x - from.x, dy = z.y - from.y, d = Math.hypot(dx, dy) || 1;
+    for (let left = far; left > 0; left -= 0.15) moveCircle(this.solid, z, dx / d * Math.min(0.15, left), dy / d * Math.min(0.15, left), ZOMBIES[z.kind].r);
+  }
+  private tickShells(dt: number) {
+    for (const s of this.shells) {
+      if (s.z.hp > 0) { s.x1 = s.z.x; s.y1 = s.z.y; }
+      if ((s.k += dt / s.time) < 1) continue;
+      const at = { x: s.x1, y: s.y1 }; this.blast(at.x, at.y, s.r, s.n, s.by, s.cls);
+      for (const z of this.zombies) if (Math.hypot(z.x - at.x, z.y - at.y) < s.r) this.shove(z, at, 0.45);
+    }
+    this.shells = this.shells.filter(s => s.k < 1);
+    for (const z of this.zombies) {
+      const b = z.burn; if (!b || z.hp <= 0) continue;
+      b.left -= dt; if ((b.t -= dt) <= 0) { b.t += 0.5; this.damage(z, b.n * 0.5, b.by, true); }
+      if (b.left <= 0) delete z.burn;
+    }
   }
   private crowd(list: Zombie[], r: number) { const n = (z: Zombie) => list.filter(o => Math.hypot(o.x - z.x, o.y - z.y) < r).length; return list.slice(0, 20).reduce((a, z) => n(z) > n(a) ? z : a); }
   private blast(x: number, y: number, r: number, n: number, by?: Kind | Who, cls?: Class) {
@@ -1264,13 +1332,9 @@ export class Game {
       if (b.kind === 'sniper' && !told) list = [near.reduce((a, c) => c.hp > a.hp ? c : a)];
       if (g.splash && !told) { const crowd = (z: Zombie) => near.filter(c => Math.hypot(c.x - z.x, c.y - z.y) < g.splash).length; list = [near.slice(0, 14).reduce((a, c) => crowd(c) > crowd(a) ? c : a)]; }
       b.aim = Math.atan2(list[0].y - y, list[0].x - x);
-      const look = b.kind === 'arc' ? 'arc' : b.kind === 'flamer' ? 'fire' : b.kind === 'sniper' || b.kind === 'rocket' ? 'heavy' : 'gun';
-      const hit = n * this.sky(look);
-      for (const z of list) {
-        this.events.push({ t: 'shot', x0: x, y0: y, x1: z.x, y1: z.y, look });
-        if (!g.splash) { this.damage(z, hit, b.kind); continue; }
-        this.blast(z.x, z.y, g.splash, hit, b.kind);
-      }
+      const look: Look = b.kind === 'flamer' ? 'flame' : b.kind, hit = n * this.sky(look), from = { x, y };
+      if (b.kind === 'arc') { for (const z of list) { this.events.push({ t: 'shot', x0: x, y0: y, x1: z.x, y1: z.y, look }); this.damage(z, hit, b.kind); } continue; }
+      this.fire(look, from, list[0], near, hit, b.kind, undefined, g.splash);
     }
   }
 }

@@ -4,8 +4,8 @@ import {
   byTab, chapterOf, checkpointFor, isBossNight, isFlat, isLine, isQuick, maxHp, rankNeeds, nursing, sickBeds, topLevel, upgradeCost,
 } from './sim/data.ts';
 import type { Bag, Item, Kind, Mood, Perk, Scout, Tab, Toss, ZKind } from './sim/data.ts';
-import { BEDS, CLASSES, MAX_SKILL, MAX_STARS, MODELS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, STATS, STAT_KEYS, punch, scrapValue, starCost, xpNeeds } from './sim/crew.ts';
-import type { Class, Survivor, Weapon, Who } from './sim/crew.ts';
+import { BEDS, CLASSES, MAX_SKILL, MAX_STARS, MODELS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, STATS, STAT_KEYS, CLASS_KEYS, PELLETS, BURST, force, punch, scrapValue, starCost, xpNeeds } from './sim/crew.ts';
+import type { Class, Model, Survivor, Weapon, Who } from './sim/crew.ts';
 import { hours, listing } from './sim/game.ts';
 import type { Building, Card, Game, Mission, SaveData, Wild } from './sim/game.ts';
 import type { Risk, Why } from './sim/forecast.ts';
@@ -20,7 +20,7 @@ let pics: Pictures | null = null;
 export const setPictures = (p: Pictures) => { pics = p; };
 const daysOff = (g: Game, c: Survivor) => { const n = g.healing(c); return `${n} day${n > 1 ? 's' : ''}`; };
 const face = (id: Who) => `<img src="${pics?.faces[id] ?? ''}" alt="" draggable="false">`;
-const gunPic = (c: Class) => `<img class="gun" src="${pics?.guns[c] ?? ''}" alt="" draggable="false">`;
+const gunPic = (c: Class | Model) => `<img class="gun" src="${pics?.guns[c] ?? ''}" alt="" draggable="false">`;
 const housePic = (k: Kind, level: number) => `<img src="${pics?.building(k, level) ?? ''}" alt="" draggable="false">`;
 
 const ART: Record<string, string> = {
@@ -130,11 +130,11 @@ export interface Ui { tab: Tab | null; tool: Kind | null; moving: boolean; who: 
 
 function cardsHtml(g: Game, ui: Ui) {
   return (g.dark ? g.guard : g.crew).map((c, i) => {
-    const p = PEOPLE[c.id], cls = MODELS[g.gun(c).model].cls, ready = g.dark && g.ready(c), job = c.job && !g.dark ? c.job : null;
+    const p = PEOPLE[c.id], gun = g.gun(c).model, ready = g.dark && g.ready(c), job = c.job && !g.dark ? c.job : null;
     const b = job?.how === 'build' ? g.buildings.find(b => b.id === job.id) : null, m = job?.how === 'mission' ? g.missions.find(m => m.id === job.id) : null;
     const left = job ? g.away(c) ? 'Dawn' : hours(g.hoursOf(c)) : '';
     const under = job ? `<small>${icon(b ? 'hammer' : m ? 'list' : 'axe')}${left}</small>` : c.hurt && !g.dark ? `<small>${icon('plaster')}${daysOff(g, c)}</small>` : g.dark && c.go ? '<small>Running</small>' : `<small>${p.name}</small>`;
-    return `<div class="card${ui.who === c ? ' on' : ''}${job || c.hurt && !g.dark ? ' busy' : ''}${ready ? ' ready' : ''}"><button data-card="${c.id}" title="${p.name}${g.dark ? '' : ', tap for their page or drag to a roof'}"><span class="wpn">${gunPic(cls)}</span>${face(c.id)}${ready || g.canLevel(c) ? '' : `<em class="lv">${c.level}</em>`}${under}${g.dark && c.level >= POWER_LEVEL ? `<i class="charge" style="width:${pct(c.charge)}"></i>` : ''}</button>${ready ? `<button class="power" data-power="${c.id}" title="${POWERS[p.power].name}">${icon('star')}${i < 10 ? `<kbd>${(i + 1) % 10}</kbd>` : ''}</button>` : g.canLevel(c) ? `<button class="up" data-person="${c.id}" title="Ready to level up">▲</button>` : ''}</div>`;
+    return `<div class="card${ui.who === c ? ' on' : ''}${job || c.hurt && !g.dark ? ' busy' : ''}${ready ? ' ready' : ''}"><button data-card="${c.id}" title="${p.name}${g.dark ? '' : ', tap for their page or drag to a roof'}"><span class="wpn">${gunPic(gun)}</span>${face(c.id)}${ready || g.canLevel(c) ? '' : `<em class="lv">${c.level}</em>`}${under}${g.dark && c.level >= POWER_LEVEL ? `<i class="charge" style="width:${pct(c.charge)}"></i>` : ''}</button>${ready ? `<button class="power" data-power="${c.id}" title="${POWERS[p.power].name}">${icon('star')}${i < 10 ? `<kbd>${(i + 1) % 10}</kbd>` : ''}</button>` : g.canLevel(c) ? `<button class="up" data-person="${c.id}" title="Ready to level up">▲</button>` : ''}</div>`;
   }).join('');
 }
 
@@ -253,7 +253,7 @@ export const freshHtml = (old: boolean, on: Mood) => board('A new base', `${old 
 
 function cardHtml(c: Card, i: number) {
   const name = c.what === 'weapon' ? MODELS[c.model!].name : c.what in TOSSES ? TOSSES[c.what as Toss].name : ITEMS[c.what as Item].name;
-  return `<div class="loot r${c.rarity}" style="animation-delay:${0.25 + i * 0.16}s"><small>${RARITY[c.rarity]}</small>${c.what === 'weapon' ? gunPic(MODELS[c.model!].cls) : icon(c.what)}<b>${c.what === 'weapon' ? name : `+${c.n}`}</b>${c.what === 'weapon' ? '' : `<span>${name}</span>`}</div>`;
+  return `<div class="loot r${c.rarity}" style="animation-delay:${0.25 + i * 0.16}s"><small>${RARITY[c.rarity]}</small>${c.what === 'weapon' ? gunPic(c.model!) : icon(c.what)}<b>${c.what === 'weapon' ? name : `+${c.n}`}</b>${c.what === 'weapon' ? '' : `<span>${name}</span>`}</div>`;
 }
 /** Who fell in the night, and how long they need. */
 const hurtNote = (g: Game) => {
@@ -344,12 +344,12 @@ function personHtml(g: Game, c: Survivor, acts = true) {
   return `<div class="sheet"><div class="stand r${p.rarity}"><div class="turner">${flip(-1, '◀', 'Previous')}<img src="${pics?.whole[c.id] ?? ''}" alt="${p.name}" draggable="false">${flip(1, '▶', 'Next')}</div><h3>${p.name}</h3><p>${p.was}</p></div>
 <div class="stats"><p class="job">${p.job}<span>${RARITY[p.rarity]}</span></p><div class="lvl"><em>${c.level}</em><span class="xp"><i style="width:${pct(c.level >= MAX_SKILL ? 1 : c.xp / xpNeeds(c.level))}"></i><u>${c.level >= MAX_SKILL ? 'Highest level' : `${c.xp}/${xpNeeds(c.level)}`}</u></span></div>
 ${STAT_KEYS.map(k => `<p class="stat" title="${STATS[k].hint}"><span>${STATS[k].name}</span><i><u style="width:${pct(g.stat(c, k) / 10)}"></u></i><b>${g.stat(c, k)}${up && next === k && acts ? '<em>+1</em>' : ''}</b></p>`).join('')}<p class="needs"><span title="Eaten every morning">${p.food}${icon('food')} a day</span><span title="Used every night">${p.ammo}${icon('ammo')} a night</span></p>${acts && up ? '<button class="go" data-do="level">Level up</button>' : ''}${acts && !up && !g.dark && !c.job && (rests || g.resting.length) ? `<button data-do="team" data-pickme="${c.id}">${icon('bed')} ${rests ? 'Resting. Bring in' : 'Swap for the day'}</button>` : ''}${acts && c.job && !g.dark && !g.away(c) ? `<button class="hot" data-rush="${c.id}">Finish now ${costHtml({ gold: g.rushCost(c) }, g.stash)}</button>` : ''}</div>
-<div class="kit"><div class="parch"><h4>${icon(c.level < POWER_LEVEL ? 'lock' : 'star')}${pow.name}</h4><p>${pow.hint}${c.level < POWER_LEVEL ? ` <b>Learned at level ${POWER_LEVEL}.</b>` : ''}</p></div><div class="parch arm">${gunPic(m.cls)}<div><h4>${m.name}</h4>${stars(w.stars)}${acts ? '<button data-do="swap">Change</button>' : ''}</div></div><p class="bio">${p.bio}</p></div></div>`;
+<div class="kit"><div class="parch"><h4>${icon(c.level < POWER_LEVEL ? 'lock' : 'star')}${pow.name}</h4><p>${pow.hint}${c.level < POWER_LEVEL ? ` <b>Learned at level ${POWER_LEVEL}.</b>` : ''}</p></div><div class="parch arm">${gunPic(w.model)}<div><h4>${m.name}</h4><small>${CLASSES[m.cls].name}</small>${stars(w.stars)}${acts ? '<button data-do="swap">Change</button>' : ''}</div></div><p class="bio">${p.bio}</p></div></div>`;
 }
 /** Who is in the base today, and who is resting. Picking one from each side swaps them. */
 export function teamHtml(g: Game, sel: Survivor | null) {
   const rests = !!sel && g.resting.includes(sel), why = sel && g.teamProblem(sel), full = g.crew.length >= g.spaces;
-  const one = (c: Survivor) => `<button data-team="${c.id}" class="r${PEOPLE[c.id].rarity}${sel === c ? ' on' : ''}${c.job || c.hurt ? ' busy' : ''}${sel && sel !== c && g.crew.includes(c) === rests && !c.job && !sel.job ? ' swap' : ''}"><span class="wpn">${gunPic(MODELS[g.gun(c).model].cls)}</span>${face(c.id)}<em class="lv">${c.level}</em><b>${PEOPLE[c.id].name}</b><small>${c.job ? 'Busy' : c.hurt ? `Hurt, ${daysOff(g, c)}` : POWERS[PEOPLE[c.id].power].name}</small></button>`;
+  const one = (c: Survivor) => `<button data-team="${c.id}" class="r${PEOPLE[c.id].rarity}${sel === c ? ' on' : ''}${c.job || c.hurt ? ' busy' : ''}${sel && sel !== c && g.crew.includes(c) === rests && !c.job && !sel.job ? ' swap' : ''}"><span class="wpn">${gunPic(g.gun(c).model)}</span>${face(c.id)}<em class="lv">${c.level}</em><b>${PEOPLE[c.id].name}</b><small>${c.job ? 'Busy' : c.hurt ? `Hurt, ${daysOff(g, c)}` : POWERS[PEOPLE[c.id].power].name}</small></button>`;
   const says = !sel ? `<p>${g.resting.length ? `<b>Everyone resting helps out:</b> +${Math.round((g.helped.fight - 1) * 100)}% damage and +${Math.round((g.helped.work - 1) * 100)}% building speed for the team. ` : ''}Tap one from each side to swap them.</p>` : `<p><b>${PEOPLE[sel.id].name}: ${POWERS[PEOPLE[sel.id].power].name}.</b> ${POWERS[PEOPLE[sel.id].power].hint}</p>`;
   return board('Team', `<div class="roster"><section><h3>In the base today <small>${g.crew.length} of ${g.spaces}</small></h3><div>${g.crew.map(one).join('')}</div></section><section class="abed"><h3>Resting <small>${g.everyone.length} of ${g.beds} beds used</small></h3><div>${g.resting.map(one).join('') || `<p class="note">Nobody. ${g.crew.length >= g.spaces ? 'Build a bunkhouse, and new people can rest here.' : 'Everyone is in the base.'}</p>`}</div></section></div>
 <div class="says">${says}${sel ? `<button data-person="${sel.id}">Their page</button>${rests ? full && !why?.startsWith('Build') ? '<span class="tag">Tap who they replace</span>' : `<button class="go" data-do="callin"${why ? ` aria-disabled="true" data-why="${why}"` : ''}>Bring in</button>` : `<button data-do="rest"${why ? ` aria-disabled="true" data-why="${why}"` : ''}>${icon('bed')} Rest</button>`}` : g.resting.length ? '<button class="go" data-do="bestteam">Pick the best for tonight</button>' : ''}</div>`, true, 'broad');
@@ -357,8 +357,8 @@ export function teamHtml(g: Game, sel: Survivor | null) {
 export const survivorHtml = (g: Game, c: Survivor) => board('Survivors', personHtml(g, c), true, 'broad blue');
 /** Every weapon you have. With `who`, choosing one gives it to them. */
 export function weaponsHtml(g: Game, w: Weapon | null, who: Survivor | null) {
-  const list = [...g.weapons].sort((a, b) => punch(b) - punch(a)), sel = w && g.weapons.includes(w) ? w : who ? g.gun(who) : list[0], m = MODELS[sel.model], c = CLASSES[m.cls], own = g.holder(sel), why = g.starProblem(sel);
-  return board(who ? `A weapon for ${PEOPLE[who.id].name}` : 'Weapons', `<div class="armoury"><div class="racks">${list.map(o => { const h = g.holder(o), k = MODELS[o.model]; return `<button data-weapon="${o.id}" class="r${k.rarity}${o === sel ? ' on' : ''}">${gunPic(k.cls)}${stars(o.stars)}<small>${k.name}</small>${h ? `<span>${face(h.id)}</span>` : ''}</button>`; }).join('')}</div>
-<div class="parch"><h3>${m.name}</h3><p class="was">${RARITY[m.rarity]} ${c.name.toLowerCase()}</p>${gunPic(m.cls)}${stars(sel.stars)}<p class="tale">${m.text}</p><p class="nums"><span>Damage</span><b>${Math.round(punch(sel) * 10) / 10}${c.targets > 1 ? ` to ${c.targets}` : ''}</b><span>Shots a minute</span><b>${Math.round(60 / c.every)}</b><span>Range</span><b>${c.range}</b><span>Used by</span><b>${own ? PEOPLE[own.id].name : 'Nobody'}</b></p>
+  const list = [...g.weapons].sort((a, b) => CLASS_KEYS.indexOf(MODELS[a.model].cls) - CLASS_KEYS.indexOf(MODELS[b.model].cls) || force(b) - force(a)), sel = w && g.weapons.includes(w) ? w : who ? g.gun(who) : list[0], m = MODELS[sel.model], c = CLASSES[m.cls], own = g.holder(sel), why = g.starProblem(sel);
+  return board(who ? `A weapon for ${PEOPLE[who.id].name}` : 'Weapons', `<div class="armoury"><div class="racks">${CLASS_KEYS.map(t => { const mine = list.filter(o => MODELS[o.model].cls === t); return mine.length ? `<h4>${CLASSES[t].name}s</h4>${mine.map(o => { const h = g.holder(o), k = MODELS[o.model]; return `<button data-weapon="${o.id}" class="r${k.rarity}${o === sel ? ' on' : ''}">${gunPic(o.model)}${stars(o.stars)}<small>${k.name}</small>${h ? `<span>${face(h.id)}</span>` : ''}</button>`; }).join('')}` : ''; }).join('')}</div>
+<div class="parch"><h3 title="${m.text}">${m.name}</h3><p class="was">${RARITY[m.rarity]} ${c.name.toLowerCase()}</p>${gunPic(sel.model)}${stars(sel.stars)}<p class="tale">${c.hint}</p><p class="nums"><span>Damage</span><b>${m.cls === 'flame' ? `${Math.round(punch(sel) / c.every)} a second` : `${Math.round(punch(sel) * 10) / 10}${m.cls === 'shotgun' ? ` × ${PELLETS.n}` : m.cls === 'assault' ? ` × ${BURST.shots}` : ''}`}</b><span>${m.cls === 'assault' ? 'Bursts' : 'Shots'} a minute</span><b>${m.cls === 'flame' ? 'Non-stop' : Math.round(60 / c.every)}</b><span>Range</span><b>${c.range}</b><span>Used by</span><b>${own ? PEOPLE[own.id].name : 'Nobody'}</b></p>
 ${who && own !== who ? `<button class="go" data-do="give">Give to ${PEOPLE[who.id].name}</button>` : ''}<button data-do="star"${why ? ` disabled title="${why}"` : ''}>Add a star ${sel.stars < MAX_STARS ? costHtml({ parts: starCost(sel) }, g.stash) : ''}</button>${own ? '' : `<button data-do="dismantle">Take apart for ${scrapValue(sel)}${icon('parts')}</button>`}<p class="note">You have ${g.stash.parts} ${icon('parts')} weapon parts.</p></div></div>`, true, 'broad brown');
 }

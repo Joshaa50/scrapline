@@ -4,8 +4,8 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BUILDINGS, ZKINDS } from '../sim/data.ts';
 import type { Kind, ZKind } from '../sim/data.ts';
-import { CLASSES, MODELS, PEOPLE, WHO } from '../sim/crew.ts';
-import type { Class, Who } from '../sim/crew.ts';
+import { CLASSES, MODELS, MODEL_KEYS, PEOPLE, WHO } from '../sim/crew.ts';
+import type { Class, Model, Who } from '../sim/crew.ts';
 
 /** caps: a pill. taper: narrower at the top. pyr and gable: roofs. ring: lies flat. dome: half a ball. leaf: a lumpy ball. smile: half a ring facing east. */
 type Shape = 'box' | 'soft' | 'cyl' | 'cone' | 'ball' | 'caps' | 'taper' | 'pyr' | 'gable' | 'ring' | 'dome' | 'leaf' | 'smile';
@@ -287,7 +287,7 @@ export const propGeo = (k: string) => geo('p:' + k, PROP_PARTS[k], ['tuft', 'dai
 
 // ---------------------------------------------------------------- people
 
-export interface Actor { root: THREE.Group; legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh; held: THREE.Mesh; mat: THREE.MeshStandardMaterial; step: number; x: number; y: number; /** A boss, which goes out with a bang. */ big?: boolean; /** Where a run between roofs began. */ from?: { x: number; y: number; h: number } }
+export interface Actor { root: THREE.Group; legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh; held: THREE.Mesh; mat: THREE.MeshStandardMaterial; step: number; x: number; y: number; /** A boss, which goes out with a bang. */ big?: boolean; /** The kick from the last shot, dying away. */ kick?: number; /** Where a run between roofs began. */ from?: { x: number; y: number; h: number } }
 type Style = 'short' | 'bald' | 'bun' | 'mohawk' | 'long' | 'postcap' | 'beanie' | 'hardhat' | 'chef' | 'curly' | 'veil' | 'paperhat';
 interface Look { skin: number; top: number; legs: number; hair: number; scale: number; wide: number; style?: Style; pack?: number; apron?: number; beard?: number; glasses?: boolean; eyes?: number }
 
@@ -352,18 +352,41 @@ function onHead(l: Look): Part[] {
   }
 }
 /** Weapons point along the arm, which hangs down until it is raised to aim. The far end is the muzzle, and +x is the top. */
-const GUN_PARTS: Record<Class, Part[]> = {
-  rifle: [['cyl', 0.02, -1.02, 0, 0.07, 0.5, 0.07, DARK], ['cyl', 0.02, -1.06, 0, 0.1, 0.09, 0.1, STEEL], ['soft', 0.0, -0.78, 0, 0.14, 0.32, 0.12, 0xb87440], ['soft', 0.02, -0.56, 0, 0.17, 0.26, 0.12, 0x56657e], ['soft', -0.05, -0.32, 0, 0.17, 0.3, 0.1, 0xb87440, 0, 0.16], ['box', -0.12, -0.58, 0, 0.14, 0.09, 0.07, DARK], ['box', 0.12, -0.96, 0, 0.05, 0.04, 0.03, YELLOW]],
-  nails: [['soft', 0.02, -0.8, 0, 0.21, 0.46, 0.2, 0xffbe2a], ['cyl', 0.03, -0.95, 0, 0.11, 0.17, 0.11, STEEL], ['box', 0.02, -0.66, 0, 0.23, 0.05, 0.215, DARK], ['soft', -0.13, -0.5, 0, 0.26, 0.15, 0.13, DARK], ['cyl', -0.18, -0.74, 0, 0.23, 0.13, 0.23, 0xe07040, 0, 0, 1.571], ['caps', 0.05, -0.36, 0, 0.13, 0.2, 0.15, 0xe8a020]],
-  shotgun: [['cyl', 0.03, -1.0, 0.05, 0.1, 0.62, 0.1, 0x66758c], ['cyl', 0.03, -1.0, -0.05, 0.1, 0.62, 0.1, 0x66758c], ['box', 0.03, -0.99, 0, 0.12, 0.05, 0.22, STEEL], ['soft', -0.03, -0.8, 0, 0.14, 0.26, 0.2, 0xb0563a], ['soft', 0.02, -0.52, 0, 0.18, 0.2, 0.2, YELLOW], ['soft', -0.05, -0.3, 0, 0.2, 0.3, 0.14, 0xb0563a, 0, 0.18]],
-  scope: [['cyl', 0.02, -1.36, 0, 0.065, 0.92, 0.065, DARK], ['cyl', 0.02, -1.4, 0, 0.12, 0.13, 0.12, STEEL], ['soft', 0, -0.72, 0, 0.17, 0.42, 0.13, 0xe8a83c], ['soft', -0.05, -0.38, 0, 0.19, 0.34, 0.11, PLANK, 0, 0.14], ['cyl', 0.17, -0.8, 0, 0.12, 0.38, 0.12, 0x2a3440], ['cyl', 0.17, -0.82, 0, 0.16, 0.08, 0.16, DARK], ['cyl', 0.17, -0.83, 0, 0.12, 0.03, 0.12, 0x8ff0ff], ['box', 0.09, -0.62, 0, 0.1, 0.05, 0.05, STEEL], ...[0.08, -0.08].map((z): Part => ['cyl', -0.12, -1.1, z, 0.035, 0.3, 0.035, STEEL, 0, -0.9])],
-  soda: [['caps', 0.02, -0.72, 0, 0.3, 0.46, 0.3, 0xf088b8], ['ring', 0.02, -0.6, 0, 0.33, 0.1, 0.33, 0xffffff], ['ring', 0.02, -0.46, 0, 0.33, 0.1, 0.33, 0xffffff], ['cyl', 0.02, -0.98, 0, 0.13, 0.3, 0.13, 0x58ccf0], ['taper', 0.02, -1.08, 0, 0.24, 0.15, 0.24, 0x58ccf0], ['soft', -0.14, -0.5, 0, 0.2, 0.13, 0.12, DARK], ['ball', 0.18, -0.5, 0, 0.11, 0.11, 0.11, YELLOW]],
-  coil: [['cyl', 0.02, -0.98, 0, 0.1, 0.5, 0.1, STEEL], ...[-0.92, -0.82, -0.72, -0.62].map((y, i): Part => ['ring', 0.02, y, 0, 0.25 + i * 0.02, 0.1, 0.25 + i * 0.02, 0xf29a4a]), ['ball', 0.02, -1.14, 0, 0.25, 0.25, 0.25, 0x8fd8ff], ['soft', 0.02, -0.5, 0, 0.26, 0.28, 0.24, 0xffb02a], ['box', 0.15, -0.44, 0, 0.03, 0.14, 0.14, DARK], ['soft', -0.14, -0.42, 0, 0.2, 0.12, 0.11, DARK]],
-  torch: [['caps', -0.02, -0.72, 0, 0.27, 0.52, 0.27, 0xe04a3a], ['ring', -0.02, -0.52, 0, 0.3, 0.09, 0.3, CREAM], ['cyl', 0.02, -0.94, 0, 0.11, 0.3, 0.11, STEEL], ['taper', 0.02, -1.02, 0, 0.23, 0.15, 0.23, DARK], ['ball', 0.02, -1.14, 0, 0.18, 0.24, 0.18, 0xff8a2a], ['ball', 0.02, -1.13, 0, 0.1, 0.15, 0.1, 0xffe04a], ['soft', -0.17, -0.48, 0, 0.17, 0.12, 0.1, DARK]],
-  flares: [['cyl', 0.03, -1.0, 0, 0.27, 0.68, 0.27, 0xe04a80], ['taper', 0.03, -1.08, 0, 0.4, 0.16, 0.4, YELLOW], ['cyl', 0.03, -1.09, 0, 0.24, 0.03, 0.24, 0x2a2030], ['ring', 0.03, -0.72, 0, 0.31, 0.1, 0.31, YELLOW], ['ring', 0.03, -0.42, 0, 0.31, 0.1, 0.31, YELLOW], ['soft', -0.17, -0.62, 0, 0.18, 0.13, 0.11, DARK], ['box', 0.2, -0.66, 0, 0.09, 0.12, 0.04, CREAM]],
+const WALNUT = 0x9a5a34, BLUED = 0x3a4658;
+const GUN_PARTS: Record<Class, (c: number) => Part[]> = {
+  // Short, all slide and grip.
+  pistol: c => [['soft', 0.06, -0.86, 0, 0.17, 0.46, 0.17, STEEL], ['cyl', 0.06, -0.92, 0, 0.09, 0.1, 0.09, DARK], ['soft', -0.03, -0.74, 0, 0.1, 0.32, 0.15, c], ['soft', -0.17, -0.52, 0, 0.36, 0.17, 0.15, c, 0, 0.18], ['box', -0.18, -0.5, 0, 0.24, 0.1, 0.165, WALNUT, 0, 0.18], ['ring', -0.1, -0.68, 0, 0.13, 0.05, 0.13, DARK, 0, 0, 1.571], ['box', 0.16, -0.46, 0, 0.05, 0.05, 0.09, DARK], ['box', 0.16, -0.82, 0, 0.05, 0.04, 0.04, YELLOW], ...[-0.5, -0.55, -0.6].map((y): Part => ['box', 0.06, y, 0, 0.12, 0.018, 0.18, DARK])],
+  // A curved magazine, a carrying handle and a stock.
+  assault: c => [['cyl', 0.03, -1.34, 0, 0.07, 0.4, 0.07, DARK], ['cyl', 0.03, -1.38, 0, 0.12, 0.12, 0.12, STEEL], ['soft', 0.02, -1.04, 0, 0.19, 0.38, 0.17, c], ...[-0.98, -0.88, -0.78].map((y): Part => ['box', 0.02, y, 0, 0.13, 0.035, 0.18, DARK]), ['soft', 0.02, -0.72, 0, 0.23, 0.38, 0.16, BLUED],
+    ['soft', -0.17, -0.8, 0, 0.24, 0.17, 0.11, DARK, 0, -0.12], ['soft', -0.33, -0.86, 0, 0.2, 0.17, 0.11, DARK, 0, -0.42], ['soft', -0.16, -0.48, 0, 0.24, 0.12, 0.12, DARK, 0, 0.2], ['soft', -0.03, -0.38, 0, 0.2, 0.42, 0.12, c, 0, 0.08], ['box', 0.2, -0.66, 0, 0.05, 0.28, 0.05, DARK], ['box', 0.15, -0.66, 0, 0.1, 0.05, 0.05, DARK], ['box', 0.15, -0.43, 0, 0.1, 0.05, 0.05, DARK], ['box', 0.14, -1.2, 0, 0.14, 0.045, 0.045, DARK]],
+  // Two fat barrels side by side and a wooden stock.
+  shotgun: c => [['cyl', 0.03, -1.26, 0.065, 0.13, 0.86, 0.13, 0x6a7890], ['cyl', 0.03, -1.26, -0.065, 0.13, 0.86, 0.13, 0x6a7890], ['cyl', 0.03, -1.268, 0.065, 0.095, 0.02, 0.095, 0x14141e], ['cyl', 0.03, -1.268, -0.065, 0.095, 0.02, 0.095, 0x14141e], ['box', 0.03, -1.2, 0, 0.15, 0.06, 0.29, STEEL], ['soft', -0.06, -0.98, 0, 0.17, 0.32, 0.25, WALNUT], ['soft', 0.02, -0.56, 0, 0.22, 0.2, 0.25, c], ['ring', -0.12, -0.54, 0, 0.15, 0.05, 0.15, DARK, 0, 0, 1.571], ['soft', -0.07, -0.34, 0, 0.23, 0.4, 0.16, WALNUT, 0, 0.2], ['box', -0.1, 0.02, 0, 0.22, 0.05, 0.17, DARK, 0, 0.2]],
+  // Very long and thin, with a big scope and two legs.
+  sniper: c => [['cyl', 0.02, -1.66, 0, 0.07, 1.1, 0.07, DARK], ['cyl', 0.02, -1.72, 0, 0.14, 0.18, 0.14, STEEL], ['soft', -0.01, -0.94, 0, 0.17, 0.62, 0.14, c], ['soft', -0.05, -0.38, 0, 0.21, 0.42, 0.12, c, 0, 0.12], ['box', 0.06, -0.24, 0, 0.09, 0.22, 0.1, DARK, 0, 0.12], ['soft', -0.17, -0.5, 0, 0.24, 0.11, 0.11, DARK, 0, 0.2], ['cyl', 0.22, -0.92, 0, 0.13, 0.5, 0.13, BLUED], ['taper', 0.22, -1.06, 0, 0.21, 0.18, 0.21, BLUED, 0, 3.1416], ['cyl', 0.22, -1.072, 0, 0.17, 0.02, 0.17, 0x8ff0ff], ['cyl', 0.22, -0.48, 0, 0.17, 0.09, 0.17, DARK], ['box', 0.12, -0.86, 0, 0.12, 0.05, 0.05, STEEL], ['box', 0.12, -0.6, 0, 0.12, 0.05, 0.05, STEEL], ['cyl', 0.06, -0.56, 0.13, 0.05, 0.05, 0.16, STEEL], ...[0.12, -0.12].map((z): Part => ['cyl', -0.18, -1.32, z, 0.04, 0.4, 0.04, STEEL, 0, -1.1])],
+  // Twin tanks, a hose and a nozzle with the pilot light lit.
+  flame: c => [['caps', -0.12, -0.78, 0.11, 0.24, 0.56, 0.22, c], ['caps', -0.12, -0.78, -0.11, 0.24, 0.56, 0.22, c], ['ring', -0.12, -0.52, 0.11, 0.27, 0.07, 0.25, CREAM], ['ring', -0.12, -0.52, -0.11, 0.27, 0.07, 0.25, CREAM], ['cyl', 0.1, -1.16, 0, 0.1, 0.76, 0.1, STEEL], ['soft', 0.08, -0.5, 0, 0.16, 0.26, 0.16, DARK], ['cyl', 0.1, -1.24, 0, 0.18, 0.2, 0.18, DARK], ['taper', 0.1, -1.36, 0, 0.27, 0.16, 0.27, BLUED, 0, 3.1416], ['ball', 0.1, -1.44, 0, 0.17, 0.17, 0.17, 0xff8a2a], ['ball', 0.1, -1.46, 0, 0.09, 0.12, 0.09, 0xffe04a], ['ball', 0.02, -1.36, 0, 0.09, 0.12, 0.09, 0x6ac8ff], ['cyl', 0.0, -0.94, 0.1, 0.05, 0.34, 0.05, 0xe07040, 0, 0.35], ['cyl', 0.21, -0.44, 0, 0.12, 0.05, 0.12, YELLOW]],
+  // A fat tube carried on the shoulder, with the rocket poking out of the front.
+  rocket: c => [['cyl', 0.17, -1.12, -0.08, 0.32, 1.38, 0.32, c], ['ring', 0.17, -1.14, -0.08, 0.39, 0.12, 0.39, DARK], ['ring', 0.17, -0.62, -0.08, 0.37, 0.08, 0.37, YELLOW], ['taper', 0.17, 0.2, -0.08, 0.48, 0.2, 0.48, DARK, 0, 3.1416], ['cone', 0.17, -1.5, -0.08, 0.28, 0.36, 0.28, RED, 0, 3.1416], ['cyl', 0.17, -1.2, -0.08, 0.25, 0.1, 0.25, CREAM], ['soft', -0.08, -0.52, -0.02, 0.28, 0.12, 0.12, DARK, 0, 0.15], ['soft', -0.06, -0.86, -0.02, 0.24, 0.11, 0.12, DARK], ['box', 0.41, -0.8, -0.08, 0.16, 0.05, 0.05, DARK], ['ring', 0.47, -0.82, -0.08, 0.16, 0.05, 0.16, STEEL]],
 };
-
-export const gunGeo = (c: Class) => geo('gun' + c, GUN_PARTS[c]);
+/** Every weapon has its own paint. Finer ones get gold bands, and the finest a jewel that glows. */
+const PAINT: Record<Model, number> = {
+  postal: 0xc05038, orchard: 0x6cac48, parade: 0x3f62c8, nailer: 0xf0b02a, stapler: 0xd8485a, sewing: 0x8a5ad0, farmgate: 0x8a98a8, doorbell: 0xd8a848, thunder: 0x4a6ab8, fairground: 0xe86a9a, lighthouse: 0xd84a3a, quietone: 0x3a4458,
+  fizzer: 0xf088b8, cola: 0x4aa86a, geyser: 0x3a98c8, jumpstart: 0xe0483a, toaster: 0x9fb2c4, pylon: 0x6a6ad8, brulee: 0xe8a04a, barbecue: 0xc8442e, dragon: 0x2f9a6a, flare: 0xe8742a, bonfire: 0x8a4ab0, newyear: 0x2f3f88,
+};
+const BANDS: Record<Class, [number, number, number, number]> = { pistol: [0.06, -0.8, 0, 0.21], assault: [0.03, -1.1, 0, 0.23], shotgun: [0.03, -0.72, 0, 0.33], sniper: [0.02, -1.02, 0, 0.2], flame: [0.1, -1.02, 0, 0.17], rocket: [0.17, -0.3, -0.08, 0.39] };
+export const gunGeo = (m: Model) => {
+  const { cls, rarity } = MODELS[m], [x, y, z, w] = BANDS[cls], parts = GUN_PARTS[cls](PAINT[m]);
+  if (rarity > 1) parts.push(['ring', x, y, z, w, 0.07, w, 0xffc82a], ['ring', x, y + 0.1, z, w, 0.05, w, 0xffc82a]);
+  if (rarity > 2) parts.push(['ball', x + w / 2, y + 0.04, z, 0.11, 0.11, 0.11, GLOW]);
+  return geo('gun' + m, parts);
+};
+/** The plain one of each type, for its picture. */
+const PLAIN_GUN: Record<Class, Model> = { pistol: 'fizzer', assault: 'postal', shotgun: 'farmgate', sniper: 'fairground', flame: 'brulee', rocket: 'flare' };
+export const SHELL_PARTS: Record<'rocket' | 'mortar', Part[]> = {
+  // Both point along x.
+  rocket: [['cyl', 0, -0.3, 0, 0.2, 0.6, 0.2, CREAM, 0, 1.571], ['cone', 0.4, -0.13, 0, 0.21, 0.26, 0.21, RED, 0, -1.571], ['ring', 0.12, 0, 0, 0.23, 0.07, 0.23, RED, 0, 1.571], ['box', -0.27, -0.2, 0, 0.18, 0.4, 0.04, RED], ['box', -0.27, -0.02, 0, 0.18, 0.04, 0.4, RED]],
+  mortar: [['ball', 0, -0.17, 0, 0.36, 0.34, 0.34, DARK], ['ring', 0, -0.05, 0, 0.38, 0.1, 0.38, YELLOW]],
+};
 export function makeActor(kind: keyof typeof LOOKS): Actor {
   const l = LOOKS[kind], w = l.wide, zombie = l.eyes !== undefined, shade = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k).getHex(), hem = shade(l.top, 0.72), brow = l.hair === 0xffffff || l.style === 'chef' || l.style === 'hardhat' ? 0x3a2618 : shade(l.hair, 0.7);
   const body: Part[] = [
@@ -417,7 +440,7 @@ export function makeActor(kind: keyof typeof LOOKS): Actor {
   const armL = mesh('arm', arm, 0, 0.66, 0.31 * w), armR = mesh('arm', arm, 0, 0.66, -0.31 * w);
   const held = new THREE.Mesh(undefined, material);
   held.visible = false; held.castShadow = true;
-  if (kind in PEOPLE) { held.geometry = gunGeo(MODELS[PEOPLE[kind as Who].gun].cls); held.visible = true; }
+  if (kind in PEOPLE) { held.geometry = gunGeo(PEOPLE[kind as Who].gun); held.visible = true; }
   armR.add(held);
   root.add(mesh('body', body, 0, 0, 0), legL, legR, armL, armR);
   root.scale.setScalar(l.scale);
@@ -432,7 +455,7 @@ export const ROOF: Partial<Record<Kind, { h: number; at: [number, number][] }>> 
 };
 for (const k in ROOF) { const o = ROOF[k as Kind]!, [w, t] = fit(k as Kind); o.h *= t; o.at = o.at.map(([x, y]) => [x * w, y * w]); }
 
-export interface Pictures { faces: Record<Who, string>; whole: Record<Who, string>; guns: Record<Class, string>; foes: Record<ZKind, string>; icons: Record<string, string>; building: (k: Kind, level: number) => string }
+export interface Pictures { faces: Record<Who, string>; whole: Record<Who, string>; guns: Record<Class | Model, string>; foes: Record<ZKind, string>; icons: Record<string, string>; building: (k: Kind, level: number) => string }
 /** Little pictures for the menus, each drawn once: everyone's face, everyone from head to toe, the weapons, the supplies and the buildings. */
 export async function pictures(show: (p: Pictures) => void = () => {}): Promise<Pictures> {
   const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }), scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(20, 1, 0.1, 60);
@@ -454,7 +477,7 @@ export async function pictures(show: (p: Pictures) => void = () => {}): Promise<
     }
     cam.position.copy(mid).addScaledVector(dir, far); cam.lookAt(mid); return shoot(o, size);
   };
-  const faces = {} as Record<Who, string>, whole = {} as Record<Who, string>, guns = {} as Record<Class, string>, icons: Record<string, string> = {}, builds: Record<string, string> = {};
+  const faces = {} as Record<Who, string>, whole = {} as Record<Who, string>, guns = {} as Record<Class | Model, string>, icons: Record<string, string> = {}, builds: Record<string, string> = {};
   const cache = (k: Kind, level: number) => { const key = k + level; if (!builds[key]) { const g = new THREE.Group(); g.add(new THREE.Mesh(buildingGeo(k, level), material)); if (['turret', 'mortar', 'sniper', 'flamer', 'rocket'].includes(k) && level) g.add(new THREE.Mesh(geo(`head${k}${level}`, headParts(k, level)), material)); g.rotation.y = 0.1; builds[key] = fit(g, 260, [2.6, 2.1, 2.6], 0.95); } return builds[key]; };
   const foes = {} as Record<ZKind, string>, all: Pictures = { faces, whole, guns, foes, icons, building: cache }, rest = () => new Promise(done => setTimeout(done, 0)); show(all);
   for (const k in ICON_PARTS) { const m = new THREE.Mesh(build(ICON_PARTS[k], 0.045), material); if (k === 'parts') m.rotation.set(0.5, 0, -0.75); if (k === 'gun') m.rotation.y = 0; icons[k] = fit(m, 96, k === 'hammer' || k === 'axe' || k === 'food' ? [0.5, 0.4, 2] : [2.4, 1.5, 1.7], 0.96); m.geometry.dispose(); }
@@ -466,8 +489,9 @@ export async function pictures(show: (p: Pictures) => void = () => {}): Promise<
     whole[id] = fit(a.root, 440, [4.9, 1.1, 2.6], 0.97);
     a.mat.dispose();
   }
-  for (const c of Object.keys(CLASSES) as Class[]) { const m = new THREE.Mesh(gunGeo(c), material), g = new THREE.Group(); m.rotation.z = 1.4; g.add(m); g.rotation.y = 0.3; guns[c] = fit(g, 220, [0.25, 0.5, 2], 0.9); }
-  icons.gun = guns.rifle;
+  for (const k of MODEL_KEYS) { const m = new THREE.Mesh(gunGeo(k), material), g = new THREE.Group(); m.rotation.z = 2.05; g.add(m); g.rotation.y = 0.3; guns[k] = fit(g, 220, [0.25, 0.5, 2], 0.94); }
+  for (const c of Object.keys(CLASSES) as Class[]) guns[c] = guns[PLAIN_GUN[c]];
+  icons.gun = guns.assault;
   for (const k of ZKINDS) { await rest(); const a = makeActor(k); a.armL.rotation.z = a.armR.rotation.z = 0.9; foes[k] = fit(a.root, 220, [4.2, 1.2, 2.2], 0.96); a.mat.dispose(); }
   return all;
 }

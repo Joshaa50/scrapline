@@ -43,6 +43,15 @@ let run = 0, lastBuild = -9;
 const SOUNDS: Record<string, [number, () => void]> = {
   crew: [0.05, () => { hiss(2600, 0.16, 0.9); tone('square', 190, 50, 0.1, 0.35); }],
   turret: [0.07, () => { hiss(1800, 0.09, 0.35); tone('square', 150, 60, 0.06, 0.12); }],
+  pistol: [0.05, () => { hiss(3600, 0.07, 0.55); tone('square', 340, 90, 0.05, 0.22); }],
+  assault: [0.05, () => { hiss(2300, 0.07, 0.55); tone('square', 165, 60, 0.06, 0.26); }],
+  // A boom, and then the pump.
+  shotgun: [0.12, () => { hiss(1500, 0.34, 1.1); tone('sine', 130, 34, 0.26, 0.85); tone('square', 900, 520, 0.03, 0.09, 0.42); tone('square', 560, 940, 0.03, 0.09, 0.54); }],
+  // A crack, and an echo off the trees.
+  sniper: [0.1, () => { hiss(6500, 0.09, 1); tone('sine', 230, 40, 0.18, 0.6); hiss(800, 0.75, 0.35); tone('triangle', 120, 60, 0.4, 0.12, 0.22); }],
+  flame: [0.1, () => { hiss(620 + Math.random() * 260, 0.3, 0.34); }],
+  rocket: [0.12, () => { hiss(1300, 0.6, 0.6); tone('sawtooth', 110, 460, 0.4, 0.14); tone('sine', 150, 50, 0.14, 0.5); }],
+  mortar: [0.12, () => { hiss(520, 0.14, 0.6); tone('sine', 190, 55, 0.18, 0.8); }],
   arc: [0.12, () => tone('sawtooth', 1400, 300, 0.12, 0.12)],
   hit: [0.06, () => hiss(500, 0.07, 0.25)],
   boom: [0.1, () => { hiss(420, 0.5, 0.9); tone('sine', 90, 30, 0.45, 0.7); }],

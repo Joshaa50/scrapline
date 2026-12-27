@@ -1,7 +1,7 @@
 // A sensible, unhurried player, for checking the balance over the whole game.
 import { BUILDINGS, DAY, MISSIONS, ROOFS_FIRST, isQuick, topLevel } from './help.ts';
 import type { Kind } from '../src/sim/data.ts';
-import { MODELS, PEOPLE, punch, starCost } from '../src/sim/crew.ts';
+import { MODELS, PEOPLE, force, starCost } from '../src/sim/crew.ts';
 import { Game } from '../src/sim/game.ts';
 import type { Building } from '../src/sim/game.ts';
 import type { Survivor } from '../src/sim/crew.ts';
@@ -26,7 +26,7 @@ export function manage(g: Game) {
   for (const c of g.everyone) if (g.canLevel(c)) g.levelUp(c);
   for (const c of g.crew) {
     if (g.canLevel(c)) g.levelUp(c);
-    const spare = g.weapons.filter(w => !g.holder(w)).sort((a, b) => punch(b) - punch(a))[0];
+    const spare = g.weapons.filter(w => !g.holder(w)).sort((a, b) => force(b) - force(a))[0];
     if (spare && MODELS[spare.model].rarity > MODELS[g.gun(c).model].rarity) g.arm(c, spare);
   }
   for (const w of [...g.weapons]) if (!g.holder(w) && MODELS[w.model].rarity < 2) g.dismantle(w);

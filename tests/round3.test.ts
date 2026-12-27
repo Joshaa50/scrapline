@@ -29,7 +29,7 @@ test('a snare holds one zombie, then has to be set again', () => {
 });
 test('zombies take more damage in a floodlight', () => { const g = rich(); assert.ok(g.build('flood', 30, 34)); quiet(g); const a = zombie('walker', 31, 34, 1000), b = zombie('walker', 10, 10, 1000); hurt(g, a, 100); hurt(g, b, 100); assert.equal(1000 - b.hp, 100); assert.equal(1000 - a.hp, 100 * FLOOD.more); });
 test('the right weapon hits harder', () => {
-  const g = rich(), c = g.crew.find(c => g.classOf(c) === 'rifle')!, one = (kind: Zombie['kind']) => { g.crew = [c]; quiet(g); const z = { ...zombie(kind, 24, 25), caught: 99 }; g.zombies = [z]; g.events.length = 0; c.t = 0; c.go = null; g.tick(0.01); g.dark = false; return 1e6 - z.hp; };
+  const g = rich(), c = g.crew.find(c => g.classOf(c) === 'assault')!, one = (kind: Zombie['kind']) => { g.crew = [c]; quiet(g); const z = { ...zombie(kind, 24, 25), caught: 99 }; g.zombies = [z]; g.events.length = 0; c.t = 0; c.go = null; g.tick(0.01); g.dark = false; return 1e6 - z.hp; };
   const plain = one('walker'), right = one('spitter'); assert.ok(plain > 0); assert.ok(Math.abs(right / plain - SUITS) < 0.01, `${right / plain}`); assert.ok(g.suited('spitter').includes(c)); assert.ok(!g.suited('walker').includes(c));
 });
 test('somebody watching a spot shoots there first, and forgets it by morning', () => {
