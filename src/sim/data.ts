@@ -1,4 +1,5 @@
 // All balance numbers live here. Change these first when the game feels wrong.
+import type { Class } from './crew.ts';
 
 /** Wood, stone, metal and parts pile up. Food and ammo need somewhere to be kept. */
 export type Item = 'wood' | 'stone' | 'metal' | 'parts' | 'food' | 'ammo' | 'gold';
@@ -39,7 +40,7 @@ export const PLOT = { from: 7, to: 38 };
 export const MAX_LEVEL = 10;
 
 export type GunKind = 'turret' | 'mortar' | 'arc' | 'sniper' | 'flamer' | 'rocket';
-export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
+export type Kind = 'core' | 'shelter' | 'barge' | 'bunker' | 'tower' | 'store' | 'farm' | 'press' | 'radio' | 'wall' | 'spikes' | 'trench' | 'mine' | 'keg' | 'snare' | 'juke' | 'flood' | 'mender' | 'flowers' | 'lamp' | 'fire' | 'statue' | GunKind;
 export type Tab = 'Housing' | 'Defences' | 'Decorations';
 export const TABS: Tab[] = ['Housing', 'Defences', 'Decorations'];
 export interface Def {
@@ -66,6 +67,9 @@ export const BUILDINGS: Record<Kind, Def> = {
   mine: { name: 'Mine', hint: 'Goes off under the first zombie to step on it. Laid again every morning.', tab: 'Defences', size: 1, hp: 1, cost: { metal: 4 }, hours: 0, limit: [0, 2, 4, 5, 6, 8, 9, 10, 12, 14] },
   keg: { name: 'Powder keg', hint: 'Tap it at night to blow up everything near it. Replaced every morning.', tab: 'Defences', size: 1, hp: 1, cost: { wood: 6, stone: 2 }, hours: 0, limit: [1, 2, 2, 3, 3, 4, 4, 5, 5, 6] },
   trench: { name: 'Trench', hint: 'Zombies wade through it at half speed.', tab: 'Defences', size: 1, hp: 1, cost: { stone: 3 }, hours: 0, limit: [0, 0, 10, 14, 18, 22, 26, 30, 36, 40] },
+  snare: { name: 'Snare', hint: 'Holds one zombie still for a few seconds, then sets itself again.', tab: 'Defences', size: 1, hp: 1, cost: { wood: 4, metal: 3 }, hours: 0, limit: [0, 1, 2, 3, 4, 5, 6, 7, 8, 10] },
+  juke: { name: 'Jukebox', hint: 'Zombies nearby cannot resist the music, and go for it before anything else. Put it by a gap in your fence, behind some traps.', tab: 'Defences', size: 1, hp: 800, cost: { wood: 10, stone: 4 }, hours: 0, limit: [1, 1, 1, 2, 2, 3, 3, 4, 4, 4] },
+  flood: { name: 'Floodlight', hint: 'Zombies in its light take a quarter more damage from everything.', tab: 'Defences', size: 1, hp: 160, cost: { wood: 10, metal: 10 }, hours: 0, limit: [0, 0, 1, 1, 2, 2, 3, 3, 4, 4] },
   turret: { name: 'Gun turret', hint: 'Shoots by itself. Weak against armour.', tab: 'Defences', size: 2, hp: 220, cost: { wood: 14, metal: 8 }, hours: 4, limit: [0, 1, 1, 2, 2, 3, 3, 4, 4, 5] },
   mortar: { name: 'Mortar', hint: 'Slow blasts that hit a whole group.', tab: 'Defences', size: 2, hp: 200, cost: { stone: 28, metal: 16 }, hours: 5, limit: [0, 0, 1, 1, 1, 2, 2, 2, 3, 3] },
   arc: { name: 'Arc coil', hint: 'Shocks several zombies at once, armour or not.', tab: 'Defences', size: 2, hp: 220, cost: { stone: 25, metal: 30 }, hours: 5, limit: [0, 0, 0, 1, 1, 2, 2, 3, 3, 4] },
@@ -82,13 +86,13 @@ export const BUILDINGS: Record<Kind, Def> = {
 export const KINDS = Object.keys(BUILDINGS) as Kind[];
 export const byTab = (t: Tab) => KINDS.filter(k => BUILDINGS[k].tab === t);
 /** Laid by dragging, in lengths you can select and move together. */
-export const isLine = (k: Kind) => k === 'wall' || k === 'spikes' || k === 'trench' || k === 'mine' || k === 'keg';
+export const isLine = (k: Kind) => k === 'wall' || k === 'spikes' || k === 'trench' || k === 'mine' || k === 'keg' || k === 'snare';
 /** Zombies walk over these and take no notice of them. */
-export const isFlat = (k: Kind) => k === 'spikes' || k === 'trench' || k === 'mine' || k === 'keg';
+export const isFlat = (k: Kind) => k === 'spikes' || k === 'trench' || k === 'mine' || k === 'keg' || k === 'snare';
 export const isDecor = (k: Kind) => BUILDINGS[k].tab === 'Decorations';
 /** Goes up at once, with nobody needed to build it. */
-export const isQuick = (k: Kind) => isLine(k) || isDecor(k) || k === 'barge';
-export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'barge' ? 1 : MAX_LEVEL;
+export const isQuick = (k: Kind) => isLine(k) || isDecor(k) || k === 'barge' || k === 'juke' || k === 'flood';
+export const topLevel = (k: Kind) => isDecor(k) || k === 'radio' || k === 'barge' || k === 'flood' ? 1 : MAX_LEVEL;
 /** The level of the main house that first allows a building. */
 export const firstLevel = (k: Kind) => BUILDINGS[k].limit.findIndex(n => n > 0) + 1;
 export const unlocksAt = (level: number) => KINDS.filter(k => firstLevel(k) === level && k !== 'core');
@@ -145,6 +149,11 @@ export const SPIKES = { damage: 7, every: 0.5 };
 export const KEG = { damage: 90, r: 3 };
 export const MINE = { damage: 70, r: 1.8 };
 export const TRENCH = 0.5;
+/** Seconds a snare holds a zombie, seconds until it is set again, and what the bite does. Bosses pull free sooner. */
+export const SNARE = { hold: 4, boss: 1, wait: 9, damage: 30 };
+/** How far the music carries. Bosses do not care for it, and looters only have eyes for your supplies. */
+export const JUKE = { range: 9 };
+export const FLOOD = { range: 4.5, more: 1.25 };
 /** A repair post heals this much each second, on the most damaged thing nearby. */
 export const MEND = { range: 9, heal: 12 };
 
@@ -219,6 +228,23 @@ export const CHAPTERS: { name: string; boss: string; bossHint: string; hp: numbe
   { name: 'Winter', boss: 'The Rotmother', bossHint: 'More walkers come for as long as it stands', hp: 1.3, traits: ['brood'] },
   { name: 'Second spring', boss: 'The First', bossHint: 'It does everything the others did', hp: 1.6, traits: ['fast', 'plated', 'brood'] },
 ];
+/** What each kind is weak to. Survivors carrying one of these hit it harder. */
+export const WEAK: Record<ZKind, Class[]> = {
+  walker: ['torch', 'flares'], runner: ['nails', 'shotgun'], brute: ['scope', 'torch'], looter: ['rifle', 'soda'], spitter: ['rifle', 'scope'], leaper: ['shotgun', 'coil'], plated: ['coil', 'flares'], bloater: ['scope', 'soda'], boss: ['soda', 'nails'],
+};
+export const SUITS = 1.4;
+
+/** Now and then a night is out of the ordinary. It is rougher, and pays better. */
+export type Omen = 'stampede' | 'swarm' | 'moon';
+export const OMENS: Record<Omen, { name: string; hint: string }> = {
+  swarm: { name: 'Swarm', hint: 'Far more zombies than usual, but each one is weaker.' },
+  moon: { name: 'Red moon', hint: 'A quarter more zombies, and they hit a little harder.' },
+  stampede: { name: 'Stampede', hint: 'Half of the walkers are runners tonight.' },
+};
+const OMEN_KEYS = Object.keys(OMENS) as Omen[];
+/** Days that end in 7, and from day 13 those that end in 3. */
+export const omenOf = (day: number): Omen | null => day % 10 === 7 || day % 10 === 3 && day > 10 ? OMEN_KEYS[(Math.floor(day / 10) * 2 + (day % 10 === 7 ? 1 : 0) + 2) % 3] : null;
+export const SWARM = { more: 1.7, hp: 0.55 }, MOON = { more: 1.25, hurt: 1.1 };
 export const chapterOf = (night: number) => Math.min(CHAPTERS.length, Math.ceil(night / CHAPTER_NIGHTS));
 export const isBossNight = (night: number) => night % CHAPTER_NIGHTS === 0;
 /** After the last night of the story everything grows slowly, so the nights can go on for as long as you like. */

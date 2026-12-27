@@ -4,12 +4,13 @@ import { packSave, readSave } from './sim/backup.ts';
 import { Forecast, outlook } from './sim/forecast.ts';
 import { Game } from './sim/game.ts';
 import type { Building, Mission, SaveData, Spot, Wild } from './sim/game.ts';
+import { ROOFS } from './sim/crew.ts';
 import type { Survivor, Weapon, Who } from './sim/crew.ts';
 import { DX, DY } from './sim/grid.ts';
 import { pictures } from './view/models.ts';
 import { View } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
-import { backupHtml, banner, below, clearHtml, doorHtml, drawHud, freshHtml, gain, giftHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, weaponsHtml, workHtml } from './hud.ts';
+import { backupHtml, banner, below, clearHtml, doorHtml, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
 import type { Work } from './hud.ts';
 
 const KEY = 'scrapline.city', STEP = 1 / 60;
@@ -18,7 +19,7 @@ const view = new View(canvas);
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
 /** Every page that can cover the base. */
-type Page = { at: 'title' | 'pause' | 'missions' } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
+type Page = { at: 'title' | 'pause' | 'missions' | 'tonight' } | { at: 'guide'; back: Page | null } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor; back?: boolean } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
 let game = new Game(Date.now() % 1e9);
 let page: Page | null = { at: 'title' };
 let tab: Tab | null = null, tool: Kind | null = null, picked: Building | null = null, toss: Toss | null = null;
@@ -43,7 +44,7 @@ const fingers = new Map<number, { x: number; y: number }>();
 const saved = (): SaveData | null => { try { const s = JSON.parse(localStorage.getItem(KEY) ?? 'null'); return s?.v === 6 || s?.v === 5 ? s : null; } catch { return null; } };
 let warned = false;
 const store = () => {
-  if (game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore' || page?.at === 'help') return;
+  if (game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore' || page?.at === 'help' || page?.at === 'guide') return;
   try { localStorage.setItem(KEY, JSON.stringify(game.save())); } catch { if (!warned) { warned = true; toast('Your game could not be saved here. Open the menu and use Copy backup to keep it safe.', true); } }
 };
 
@@ -112,7 +113,9 @@ function act(what: string) {
   if (what === 'leave' && wild) { game.leave(wild); store(); }
   if (what === 'continue') { const s = saved(); if (s) begin(Game.load(s)); }
   if (what === 'help') show({ at: 'help', back: p?.at === 'title' ? 'title' : 'pause' });
-  if (what === 'close') { if (p?.at === 'help') show({ at: p.back }); else if (p?.at === 'mission') show({ at: 'missions' }); else if (p?.at === 'weapons' && p.who) show({ at: 'person', c: p.who }); else show(null); }
+  if (what === 'tonight' && !game.dark) { idle(); show({ at: 'tonight' }); }
+  if (what === 'guide') show({ at: 'guide', back: p });
+  if (what === 'close') { if (p?.at === 'guide') show(p.back); else if (p?.at === 'help') show({ at: p.back }); else if (p?.at === 'mission') show({ at: 'missions' }); else if (p?.at === 'person' && p.back) show({ at: 'tonight' }); else if (p?.at === 'weapons' && p.who) show({ at: 'person', c: p.who }); else show(null); }
   if (what === 'menu') show({ at: 'pause' });
   if (what === 'next') { if (game.report) game.report = null; else game.results.shift(); store(); }
   if (what === 'eat') { game.startDay(); store(); }
@@ -169,7 +172,7 @@ function pressed(b: HTMLButtonElement, e: MouseEvent) {
   if (d.speed) speed = +d.speed;
   if (d.toss) { const on = toss === d.toss; idle(); if (!on) toss = d.toss as Toss; }
   if (d.power) { const c = person(d.power); if (c) game.use(c); }
-  if (d.person) { const c = person(d.person); if (c) { idle(); show({ at: 'person', c }); } }
+  if (d.person) { const c = person(d.person); if (c) { const back = page?.at === 'tonight' || page?.at === 'person' && page.back; idle(); show({ at: 'person', c, back }); } }
   if (d.mission) { const m = game.missions.find(m => m.id === +d.mission!); if (m) { const best = [...game.free].sort((a, b) => game.stat(b, 'wits') - game.stat(a, 'wits'))[0]; show({ at: 'mission', m, who: best ? [best] : [] }); } }
   if (d.weapon && page?.at === 'weapons') page.w = game.weapons.find(w => w.id === +d.weapon!) ?? null;
   if (d.pick) {
@@ -180,6 +183,15 @@ function pressed(b: HTMLButtonElement, e: MouseEvent) {
   if (d.card) { const c = person(d.card); if (c && (e as PointerEvent).pointerId !== undefined && e.type === 'pointerdown') drag = { c, x: e.clientX, y: e.clientY, far: false }; else if (c) tapCard(c); }
 }
 /** By day a card opens that person's page. At night it picks them, ready to be sent somewhere. */
+/** The last person sent to a roof at night. Tapping that roof again straight away gets them there at once. */
+let sent: { c: Survivor; b: Building; at: number } | null = null;
+/** Sends somebody to the roof under the pointer, or at night has them aim at the ground there. */
+function order(c: Survivor, x: number, y: number) {
+  const b = roofAt(x, y);
+  if (b && (!game.dark || ROOFS[b.kind])) { const ok = game.send(c, b); if (ok && game.dark) sent = { c, b, at: performance.now() }; return ok; }
+  if (!game.dark) return true;
+  const q = view.pick(x, y); return game.watchOver(c, q.x, q.y);
+}
 function tapCard(c: Survivor) { if (!game.dark) { idle(); show({ at: 'person', c }); } else { const same = who === c; idle(); who = same ? null : c; } }
 // Panels redraw often, so buttons act on press rather than waiting for a full click.
 const button = (e: Event) => (e.target as HTMLElement).closest<HTMLButtonElement>('button');
@@ -211,11 +223,11 @@ const cellAt = (x: number, y: number) => { const q = view.pick(x, y); return { x
 /** Where a building's corner goes when the mouse is over its middle. */
 function cornerAt(kind: Kind) { const q = touch && !(tool && isLine(tool)) ? spot : view.pick(mouse.x, mouse.y), s = BUILDINGS[kind].size; return { x: Math.round(q.x - s / 2), y: Math.round(q.y - s / 2) }; }
 /** The roof under the pointer, counting how tall buildings look from this angle. */
-function roofAt(x: number, y: number) {
+function roofAt(x: number, y: number, full = false) {
   const c = cellAt(x, y), under = game.at(c.x, c.y);
-  if (under && game.hasRoom(under)) return under;
+  if (under && (game.hasRoom(under) || full && game.works(under) && !isLine(under.kind))) return under;
   let best = under && !isLine(under.kind) ? under : null, near = 70;
-  for (const b of game.buildings) if (game.hasRoom(b)) { const m = game.center(b), p = view.project(m.x, b.kind === 'tower' ? 2.4 : 1.5, m.y), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = b; } }
+  for (const b of game.buildings) if (game.hasRoom(b) || full && b === sent?.b) { const m = game.center(b), p = view.project(m.x, b.kind === 'tower' ? 2.4 : 1.5, m.y), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = b; } }
   return best;
 }
 
@@ -279,7 +291,7 @@ const drop = (e: PointerEvent) => {
   if (!drag) return;
   const { c, far } = drag; drag = null; held.hidden = true;
   if (!far) { if (e.type === 'pointerup') tapCard(c); return; }
-  if (who === c && e.type === 'pointerup') { const b = roofAt(e.clientX, e.clientY); if (b) game.send(c, b); }
+  if (who === c && e.type === 'pointerup') order(c, e.clientX, e.clientY);
   who = null;
 };
 addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
@@ -292,8 +304,9 @@ canvas.addEventListener('pointerup', e => {
     const near = !who ? (game.dark ? game.guard : game.crew).find(c => { const h = view.headOf(c); return (game.dark || !c.job) && Math.hypot(h.x - e.clientX, h.y - e.clientY) < (touch ? 34 : 20); }) : null;
     const keg = game.dark && !who && e.button === 0 ? game.buildings.filter(b => b.kind === 'keg' && b.hp > 0).map(b => { const q = view.project(b.x + 0.5, 0.4, b.y + 0.5); return { b, d: Math.hypot(q.x - e.clientX, q.y - e.clientY) }; }).sort((a, b) => a.d - b.d)[0] : null;
     const lamp = game.dark && !who && e.button === 0 ? game.zombies.filter(z => z.lamp && z.hp > 0).map(z => { const q = view.project(z.x, 0.8, z.y); return { z, d: Math.hypot(q.x - e.clientX, q.y - e.clientY) }; }).sort((a, b) => a.d - b.d)[0] : null;
-    if (e.button === 2) idle(); else if (lamp && lamp.d < (touch ? 40 : 26)) { if (game.tapLantern(lamp.z)) play('power'); } else if (keg && keg.d < (touch ? 30 : 20)) game.light(keg.b); else if (near && game.dark) { tapCard(near); play('tap'); }
-    else if (who) { const b = roofAt(e.clientX, e.clientY); if (b) { if (game.send(who, b)) who = null; } else who = null; }
+    const hop = game.dark && !who && sent && performance.now() - sent.at < 450 && roofAt(e.clientX, e.clientY, true) === sent.b ? sent.c : null; sent = null;
+    if (e.button === 2) idle(); else if (hop) game.hop(hop); else if (lamp && lamp.d < (touch ? 40 : 26)) { if (game.tapLantern(lamp.z)) play('power'); } else if (keg && keg.d < (touch ? 30 : 20)) game.light(keg.b); else if (near && game.dark) { tapCard(near); play('tap'); }
+    else if (who) { if (order(who, e.clientX, e.clientY)) who = null; }
     else { const b = game.at(press.cell.x, press.cell.y), w = b || game.dark ? null : game.wildAt(press.cell.x, press.cell.y) ?? view.wildNear(e.clientX, e.clientY); select(b); wild = w; if (b || w) play('tap'); }
   }
   press = null; canvas.classList.remove('drag');
@@ -384,6 +397,7 @@ function pages(): [string, string] | null {
   if (p?.at === 'fresh') return [freshHtml(p.back || !!saved(), mood), ''];
   if (p?.at === 'pause') return [pauseHtml(game, hearing()), ''];
   if (p?.at === 'help') return [helpHtml(), ''];
+  if (p?.at === 'guide') return [guideHtml(game), ''];
   if (p?.at === 'backup') return [backupHtml(p.text), ''];
   if (p?.at === 'restore') return [restoreHtml(p.found, p.back ? game : null), ''];
   if (game.report) return [reportHtml(game), 'sunrise'];
@@ -392,6 +406,7 @@ function pages(): [string, string] | null {
   if (game.morning) return [morningHtml(game), 'sunrise'];
   if (game.door.length) return [doorHtml(game), ''];
   if (!p) return null;
+  if (p.at === 'tonight') return [tonightHtml(game), ''];
   if (p.at === 'missions') return [missionsHtml(game), ''];
   if (p.at === 'mission') return [missionHtml(game, p.m, p.who), ''];
   if (p.at === 'person') return [survivorHtml(game, p.c), ''];
@@ -408,7 +423,7 @@ let last = performance.now(), owed = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const front = page?.at === 'title' || page?.at === 'help' && page.back === 'title' || (page?.at === 'fresh' || page?.at === 'restore') && !page.back, cover = pages();
+  const front = page?.at === 'title' || page?.at === 'help' && page.back === 'title' || page?.at === 'guide' && page.back?.at === 'help' && page.back.back === 'title' || (page?.at === 'fresh' || page?.at === 'restore') && !page.back, cover = pages();
   { const is = cover ? `${page?.at},${!!game.report},${game.results.length},${game.gift.length},${game.morning},${game.door.length}` : ''; if (is !== coverIs) { coverIs = is; coverAt = now; } }
   document.getElementById('hud')!.hidden = front;
   modal(cover?.[0] ?? null, cover?.[1] ?? '');

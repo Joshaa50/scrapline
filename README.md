@@ -13,6 +13,10 @@ Then open http://localhost:5199. `npm run build` also writes `dist/scrapline.htm
 - Tap a tree or rock to have it cleared. Gold finishes any job at once.
 - Strangers knock on day 2 and after each checkpoint, if you have a spare bed. Choose one.
 - Tap a powder keg at night to set it off. Time slows while you choose where to send somebody or what to throw.
+- Zombies go for a jukebox before anything else, apart from bosses and looters. Leave a gap in the fence, put the jukebox just inside, and fill the gap with spikes and snares. A floodlight adds a quarter to all damage in its light.
+- Tap the skull under the day bar to see tonight's zombies, what each is weak to and who has the right weapon. The right weapon does 40% more damage.
+- At night pick somebody and tap the ground to have them shoot whatever comes there first. Double tap a roof to get them there at once.
+- Days that end in 7, and from day 13 those that end in 3, are odd nights: rougher, with better loot.
 - Drag the ground or use WASD to move around. Scroll or pinch to zoom.
 - The hammer (B) builds. Choose who does the work. The clipboard (V) opens missions.
 - The day only moves while everyone is busy, or when you click Let time pass.

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { ZKINDS } from '../sim/data.ts';
 import type { Kind, ZKind } from '../sim/data.ts';
 import { CLASSES, MODELS, PEOPLE, WHO } from '../sim/crew.ts';
 import type { Class, Who } from '../sim/crew.ts';
@@ -69,6 +70,10 @@ const extra: Partial<Record<Kind, Part[]>> = {
     ['cyl', 0.2, 0.4, 0.06, 0.05, 0.16, 0.05, DARK], ['cyl', -0.46, 0.2, 0, 0.02, 0.2, 0.02, YELLOW, 0, 0.5], ...[-0.3, -0.18].flatMap((x): Part[] => [['cyl', x, 0.41, -0.12, 0.07, 0.05, 0.07, 0xd8704a], ['ball', x, 0.45, -0.12, 0.1, 0.07, 0.1, x < -0.2 ? 0xff7ab0 : 0xffd23a]])],
   trench: [['box', 0, 0, 0, 1, 0.05, 1, 0x7a5232], ['box', 0, 0.02, 0, 0.8, 0.05, 0.8, 0x4a3020], ['ball', 0.4, 0, 0.36, 0.3, 0.16, 0.26, 0xa87a4a], ['ball', -0.38, 0, -0.3, 0.32, 0.16, 0.26, 0xa87a4a]],
   mine: [['cyl', 0, 0, 0, 0.6, 0.08, 0.6, 0x4a5a4a], ['cyl', 0, 0.08, 0, 0.34, 0.06, 0.34, 0x6a7a5a], ['ball', 0, 0.1, 0, 0.14, 0.14, 0.14, 0xff4a3a]],
+  snare: [['cyl', 0, 0, 0, 0.8, 0.06, 0.8, 0x5a4630], ['cyl', 0, 0.05, 0, 0.3, 0.05, 0.3, 0xe04a3a], ...[0, 1, 2, 3, 4, 5, 6, 7].map((i): Part => ['cone', Math.cos(i * 0.785) * 0.33, 0.04, Math.sin(i * 0.785) * 0.33, 0.12, 0.24, 0.12, STEEL])],
+  // A fat little jukebox with a glowing arch and a row of buttons.
+  juke: [['box', 0, 0, 0, 0.72, 0.1, 0.84, DARK], ['soft', 0, 0.08, 0, 0.6, 0.98, 0.74, 0xb8402e], ['ball', 0, 0.8, 0, 0.6, 0.6, 0.74, 0xffb62f], ['box', 0.29, 0.62, 0, 0.05, 0.34, 0.5, 0x8ff0ff], ['box', 0.3, 0.42, 0, 0.06, 0.08, 0.56, YELLOW], ['box', 0.3, 0.16, 0, 0.05, 0.2, 0.46, DARK], ['cyl', 0, 0.1, 0.36, 0.09, 0.9, 0.09, 0x6af0c0], ['cyl', 0, 0.1, -0.36, 0.09, 0.9, 0.09, 0x6af0c0]],
+  flood: [['cyl', 0, 0, 0, 0.5, 0.1, 0.5, DARK], ['cyl', 0, 0.08, 0, 0.1, 0.92, 0.1, STEEL], ['box', 0, 0.92, 0, 0.16, 0.08, 0.8, DARK], ...[-0.24, 0.24].flatMap((z): Part[] => [['box', 0.04, 0.96, z, 0.24, 0.32, 0.38, DARK], ['box', 0.17, 1.0, z, 0.04, 0.24, 0.3, 0xfff4b0]])],
   keg: [['cyl', 0, 0, 0, 0.56, 0.62, 0.56, 0xa8562e], ['cyl', 0, 0.1, 0, 0.6, 0.07, 0.6, DARK], ['cyl', 0, 0.44, 0, 0.6, 0.07, 0.6, DARK], ['cyl', 0, 0.62, 0, 0.44, 0.03, 0.44, 0xd8a060], ['cyl', 0.04, 0.62, 0, 0.05, 0.22, 0.05, CREAM, 0, 0.4], ['ball', -0.04, 0.82, 0, 0.12, 0.12, 0.12, 0xffb03a]],
   flowers: [['box', 0, 0, 0, 0.8, 0.12, 0.8, WOOD], ['box', 0, 0.08, 0, 0.7, 0.08, 0.7, 0x5a3a24], ...[[-0.2, -0.2, 0xff5a8a], [0.2, -0.2, 0xffd23a], [-0.2, 0.2, 0xffffff], [0.2, 0.2, 0xb47af0], [0, 0, 0xff7a3a]].flatMap(([x, z, c]): Part[] => [['cyl', x, 0.12, z, 0.04, 0.24, 0.04, 0x4aa03a], ['ball', x, 0.32, z, 0.2, 0.16, 0.2, c]])],
   lamp: [['cyl', 0, 0, 0, 0.3, 0.12, 0.3, DARK], ['cyl', 0, 0.1, 0, 0.09, 1.5, 0.09, DARK], ['ball', 0, 1.55, 0, 0.34, 0.34, 0.34, 0xfff0a0], ['cone', 0, 1.8, 0, 0.44, 0.18, 0.44, DARK]],
@@ -111,7 +116,7 @@ export function buildingParts(kind: Kind, level: number): Part[] {
   const parts = [...BUILDING_PARTS[kind]];
   if (level === 1) return parts;
   const c = TRIM[level - 1];
-  if (kind === 'mine' || kind === 'trench' || kind === 'bunker') { const o: Part = kind === 'mine' ? ['cyl', 0, 0.02, 0, 0.68, 0.05, 0.68, c] : kind === 'bunker' ? ['cyl', 0, 0.2, 0, 0.93, 0.1, 0.93, c] : ['box', 0, 0, 0, 1, 0.055, 0.12, c]; return [...parts, o]; }
+  if (kind === 'mine' || kind === 'snare' || kind === 'trench' || kind === 'bunker') { const o: Part = kind === 'mine' || kind === 'snare' ? ['cyl', 0, 0.02, 0, kind === 'mine' ? 0.68 : 0.9, 0.05, kind === 'mine' ? 0.68 : 0.9, c] : kind === 'bunker' ? ['cyl', 0, 0.2, 0, 0.93, 0.1, 0.93, c] : ['box', 0, 0, 0, 1, 0.055, 0.12, c]; return [...parts, o]; }
   if (kind === 'spikes' || kind === 'store') { for (const z of [-0.45, 0.45]) parts.push(['box', 0, 0, z, 0.98, 0.1, 0.08, c]); return parts; }
   for (const x of [-0.45, 0.45]) for (const z of [-0.45, 0.45]) parts.push(['box', x, 0, z, 0.12, 0.2 + Math.min(level, 6) * 0.08, 0.12, c]);
   parts.push(['box', 0, 0, 0.47, 0.9, 0.12, 0.07, c], ['box', 0, 0, -0.47, 0.9, 0.12, 0.07, c]);
@@ -292,5 +297,7 @@ export function pictures() {
   }
   for (const c of Object.keys(CLASSES) as Class[]) { const m = new THREE.Mesh(gunGeo(c), material); m.rotation.z = 1.3; m.position.set(-0.75, 0.2, 0); const g = new THREE.Group(); g.add(m); g.rotation.y = 0.35; guns[c] = snap(g, 200, [0, 0.3, 1.95], 0); }
   const cache = (k: Kind, level: number) => { const key = k + level; if (!builds[key]) { const g = new THREE.Group(); g.add(new THREE.Mesh(buildingGeo(k, level), material)); if (['turret', 'mortar', 'sniper', 'flamer', 'rocket'].includes(k) && level) g.add(new THREE.Mesh(geo(`head${k}${level}`, headParts(k, level)), material)); g.scale.setScalar(k === 'core' ? 0.62 : 1); g.rotation.y = 0.1; builds[key] = snap(g, 240, [2.6, 2.4, 2.6], 0.5); } return builds[key]; };
-  return { faces, whole, guns, building: cache };
+  const foes = {} as Record<ZKind, string>;
+  for (const k of ZKINDS) { const a = makeActor(k), h = a.root.scale.x; a.armL.rotation.z = a.armR.rotation.z = 0.9; const far = Math.max(1, h * 0.95) * 1.05; foes[k] = snap(a.root, 200, [4.2 * far, 1.5 * far, 2.2 * far], 0.66 * h); a.mat.dispose(); }
+  return { faces, whole, guns, foes, building: cache };
 }

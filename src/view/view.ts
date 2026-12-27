@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILDINGS, GUNS, MEND, PLOT, SIZE, TOSSES, WAVES, chapterOf, isGun, isLine, isFlat, maxHp, WILD } from '../sim/data.ts';
+import { BUILDINGS, FLOOD, GUNS, JUKE, MEND, PLOT, SIZE, TOSSES, WAVES, chapterOf, isGun, isLine, isFlat, maxHp, WILD } from '../sim/data.ts';
 import type { Kind, Toss, WildKind } from '../sim/data.ts';
 import { DX, DY, Rng } from '../sim/grid.ts';
 import type { Building, Game, GameEvent, Wild } from '../sim/game.ts';
@@ -84,6 +84,9 @@ export class View {
   private hint: THREE.Mesh;
   /** Four thin strips around whatever is selected. */
   private frame: THREE.Mesh[] = [];
+  /** Light under each floodlight, and a circle round every spot somebody was told to watch. */
+  private beams: THREE.Mesh[] = [];
+  private marks: THREE.Mesh[] = [];
   /** The lantern one zombie in a wave carries, and the light it throws on the ground. */
   private lamps: { bulb: THREE.Mesh; pool: THREE.Mesh }[] = [];
   private booms: { m: THREE.Mesh; t: number; r: number }[] = [];
@@ -93,6 +96,7 @@ export class View {
   private zoom = 1.5;
   private shake = 0;
   private dim = 0;
+  private red = 0;
   private time = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -389,11 +393,13 @@ export class View {
 
     // Warm by day, blue by night, easing between the two.
     this.dim += ((game.dark ? 1 : 0) - this.dim) * (1 - Math.exp(-dt * 1.6));
-    const dusk = this.dim;
+    const dusk = this.dim; this.red += ((game.dark && game.omen === 'moon' ? 1 : 0) - this.red) * (1 - Math.exp(-dt * 1.6));
     const mix = (a: number, b: number) => COL.setHex(a).lerp(new THREE.Color(b), dusk);
     this.sun.color.copy(mix(0xfff0d0, 0x8fb4ff)); this.sun.intensity = 2.7 - dusk * 0.9;
     this.sky.color.copy(mix(0xe4f4ff, 0x6f94e0)); this.sky.groundColor.copy(mix(0xa8b888, 0x2f5a6a)); this.sky.intensity = 1.9 - dusk * 0.35;
     (this.scene.fog as THREE.Fog).color.copy(mix(0xa8d49a, 0x16294a)); this.scene.background = (this.scene.fog as THREE.Fog).color;
+    // A red moon colours everything.
+    if (this.red > 0.01) { const r = this.red * 0.6; this.sun.color.lerp(COL.setHex(0xff5a9a), r); this.sky.color.lerp(COL.setHex(0xc050c8), r); this.sky.groundColor.lerp(COL.setHex(0x5a2a6a), r); (this.scene.fog as THREE.Fog).color.lerp(COL.setHex(0x4a1626), r); }
     this.torch.intensity = dusk * 24; this.fire.intensity = 6 + dusk * 14 + Math.sin(this.time * 9) * 1.5;
     this.flash.intensity = Math.max(0, this.flash.intensity - dt * 160);
 
@@ -428,7 +434,7 @@ export class View {
       this.scene.remove(b.m); (b.m.material as THREE.Material).dispose(); return false;
     });
 
-    this.drawLamps(game); this.drawBits(dt); this.drawShots(dt); this.drawBars(game);
+    this.drawLamps(game); this.drawBeams(game, dt); this.drawBits(dt); this.drawShots(dt); this.drawBars(game);
     for (const o of this.built.values()) {
       const b = o.b, s = BUILDINGS[b.kind].size;
       if (o.head) o.head.rotation.y = -b.aim;
@@ -502,7 +508,7 @@ export class View {
     for (const z of game.zombies) if (z.hp < z.max || z.kind === 'boss') bar(z.x, z.kind === 'boss' ? 3.6 : z.kind === 'brute' ? 2.1 : 1.6, z.y, z.kind === 'boss' ? 2.2 : 0.7, z.hp / z.max, 0xd6452f);
     for (const b of game.buildings) {
       if (b.hp <= 0 && !b.doing || isFlat(b.kind)) continue;
-      const max = maxHp(b.kind, b.level), c = game.center(b), w = BUILDINGS[b.kind].size * 0.8, h = isLine(b.kind) ? 1.6 : b.level < 1 ? 1.9 : b.kind === 'core' ? 3.6 : b.kind === 'farm' ? 1.7 : b.kind === 'barge' ? 2.1 : 2.9;
+      const max = maxHp(b.kind, b.level), c = game.center(b), w = BUILDINGS[b.kind].size * 0.8, h = isLine(b.kind) ? 1.6 : b.level < 1 ? 1.9 : b.kind === 'core' ? 3.6 : b.kind === 'farm' ? 1.7 : b.kind === 'barge' || b.kind === 'juke' || b.kind === 'flood' ? 2.1 : 2.9;
       if (b.hp < max && b.hp > 0) bar(c.x, h, c.y, w, b.hp / max, b.hp < max * 0.3 ? 0xe06a3a : 0x9fbf5a);
       if (b.doing) bar(c.x, h + 0.35, c.y, w, 1 - b.work / b.total, 0xffc23a);
     }
@@ -510,6 +516,15 @@ export class View {
     this.done(this.bars, n);
   }
 
+  private drawBeams(game: Game, dt: number) {
+    const lit = game.dark ? game.buildings.filter(b => b.kind === 'flood' && game.works(b)) : [], spots = game.dark ? game.guard.filter(c => c.watch) : [];
+    const more = (list: THREE.Mesh[], n: number, g: () => THREE.BufferGeometry, color: number, opacity: number) => { while (list.length < n) { const m = new THREE.Mesh(g().rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); list.push(m); } };
+    more(this.beams, lit.length, () => new THREE.CircleGeometry(1, 56), 0xcfe4ff, 0.16); more(this.marks, spots.length, () => new THREE.RingGeometry(0.88, 1, 40), 0xffd23a, 0.9);
+    this.beams.forEach((m, i) => { const b = lit[i]; m.visible = !!b; if (b) { m.position.set(b.x + 0.5, 0.055 + i * 0.001, b.y + 0.5); m.scale.setScalar(FLOOD.range); } });
+    this.marks.forEach((m, i) => { const w = spots[i]?.watch; m.visible = !!w; if (w) { m.position.set(w.x, 0.09, w.y); m.scale.setScalar(1.1 + Math.sin(this.time * 4) * 0.12); } });
+    // Notes float out of a jukebox while it plays.
+    if (game.dark) for (const b of game.buildings) if (b.kind === 'juke' && b.hp > 0 && Math.random() < dt * 5) this.smoke(b.x + 0.2 + Math.random() * 0.6, 1.3, b.y + 0.2 + Math.random() * 0.6, [0xff7ab0, 0xffd23a, 0x6af0c0, 0x8fe8ff][Math.floor(Math.random() * 4)], 0.13);
+  }
   private drawLamps(game: Game) {
     const lit = game.zombies.filter(z => z.lamp && z.hp > 0);
     while (this.lamps.length < lit.length) {
@@ -540,7 +555,7 @@ export class View {
       if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 80).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
       p++;
       m.visible = !c.go; m.position.set(c.x, 0.03 + p * 0.0006, c.y); m.scale.setScalar(game.reach(c));
-      (m.material as THREE.MeshBasicMaterial).opacity = this.dim * 0.15 / (game.crew.length / 2) ** 0.7;
+      (m.material as THREE.MeshBasicMaterial).opacity = this.dim * (0.15 - this.red * 0.08) / (game.crew.length / 2) ** 0.7;
     }
     for (; p < this.pools.length; p++) this.pools[p].visible = false;
   }
@@ -580,8 +595,9 @@ export class View {
     this.hint.visible = !!hint;
     if (hint) { const p = game.center(hint); this.hint.position.set(p.x, 0.05, p.y); this.hint.scale.setScalar(BUILDINGS[hint.kind].size + 0.6); (this.hint.material as THREE.MeshBasicMaterial).opacity = 0.45 + Math.sin(this.time * 5) * 0.3; }
     const ring = (kind: Kind, x: number, y: number) => {
-      if (!isGun(kind) && kind !== 'mender') return;
-      this.ring.visible = true; this.ring.position.set(x, 0.06, y); this.ring.scale.setScalar(isGun(kind) ? GUNS[kind].range : MEND.range);
+      const far = isGun(kind) ? GUNS[kind].range : kind === 'mender' ? MEND.range : kind === 'juke' ? JUKE.range : kind === 'flood' ? FLOOD.range : 0;
+      if (!far) return;
+      this.ring.visible = true; this.ring.position.set(x, 0.06, y); this.ring.scale.setScalar(far);
     };
     const show = !!picked.length && !c;
     if (show) {

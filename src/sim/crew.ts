@@ -139,4 +139,6 @@ export interface Survivor {
   /** Sent somewhere by hand tonight, so auto leaves them alone. */
   told: boolean;
   aim: number;
+  /** A spot they were told to watch tonight. Zombies near it are shot first. */
+  watch?: { x: number; y: number };
 }

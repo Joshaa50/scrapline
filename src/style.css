@@ -186,3 +186,14 @@ button{border-radius:14px;box-shadow:inset 0 2px 0 #ffffff59,inset 0 -3px 0 #000
 }
 @media(min-height:481px) and (min-width:561px){#crew{max-width:calc(100vw - 480px);margin:auto}}
 @media(max-height:480px) and (max-width:760px){.next.shy{display:none}#stash{width:236px}#goal{top:88px}.meter>span{width:62px}#stash .pile{gap:7px;padding:3px 7px}#top{left:calc(50% + 74px);width:200px}#top .scout{white-space:nowrap}#top:has(button.risk) .scout span{display:none}.night #top{left:calc(50% + 48px);width:230px}.night #stash{width:240px}}
+
+/* What is coming tonight, and the zombie guide */
+#top button.scout{text-shadow:none;font:inherit;border:2px solid var(--line);background:#1f3d42e0;border-radius:10px;min-height:36px}#top .scout i{font-style:normal;font-size:11px;color:#ffe9c0b0}#top .scout.odd{background:#8a2438f0}
+.foes{display:grid;gap:9px;margin-top:12px}.foes .parch{display:grid;grid-template-columns:92px 1fr 250px;gap:12px;align-items:center;padding:7px 12px}.foes h3{font-size:19px}.foes p{font-size:14px;line-height:1.25}
+.mug{position:relative;height:84px;border-radius:10px;background:radial-gradient(#7fa0a8,#3c5a66);overflow:hidden}.mug .foe{width:100%;height:100%;object-fit:contain}.mug .hide{filter:brightness(0);opacity:.55}.mug b{position:absolute;right:4px;bottom:2px;font:400 18px var(--head);color:#fff;text-shadow:0 0 3px #000,0 1px 3px #000}
+.best{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center}.best>small{grid-column:1/-1;opacity:.75;margin-bottom:-4px}.weak{display:flex;gap:6px}.weak>span{display:grid;justify-items:center;width:58px}.weak .gun{width:50px;height:32px;object-fit:contain;scale:1.7}.weak small{font-size:11px;line-height:1.05;text-align:center}
+.best .who{display:flex;flex-wrap:wrap;gap:4px}.best .who button{width:40px;height:40px;padding:0;border-width:2px;border-radius:9px;overflow:hidden;background:#d9b678}.best .who img{width:100%;height:100%;object-fit:cover}.foes .unknown{opacity:.72}
+.foes.guide{grid-template-columns:1fr 1fr}.foes.guide .parch{grid-template-columns:78px 1fr}.foes.guide .best{grid-column:1/-1;grid-template-columns:auto 1fr}.foes.guide .best>small{grid-column:auto;margin:0}.foes.guide .weak>span{display:flex;width:auto;align-items:center;gap:3px}.sub{margin-top:20px;font-size:20px;color:#ffe08a}.sub+.note{margin-top:6px}
+@media(max-width:700px){.foes .parch{grid-template-columns:72px 1fr}.foes .best{grid-column:1/-1}.foes.guide{grid-template-columns:1fr}}
+@media(max-height:480px){.foes .parch{grid-template-columns:70px 1fr 220px;padding:5px 9px;gap:9px}.mug{height:62px}.foes h3{font-size:16px}.foes p{font-size:12.5px}.best .who button{width:38px;height:38px}.weak>span{width:50px}.weak .gun{width:42px;height:26px}.foes.guide .parch{grid-template-columns:62px 1fr}}
+@media(max-height:480px) and (max-width:700px){.foes .parch{grid-template-columns:62px 1fr 190px}.foes .best{grid-column:auto}}
