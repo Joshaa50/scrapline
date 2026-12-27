@@ -187,7 +187,7 @@ export const MISSIONS: Record<MissionKind, { name: string; text: string; hours: 
   yard: { name: 'Scrapyard', text: 'The guard dog has gone. Whatever ate it has not.', hours: 3.25, cards: [3, 4], gives: ['metal', 'metal', 'parts'], skulls: [2, 3], from: 5, often: 3 },
   armoury: { name: 'Police station', text: 'There should be something good in the lockers downstairs.', hours: 3.75, cards: [1, 2], gives: ['ammo', 'parts'], skulls: [2, 4], from: 5, often: 1.6, weapon: 1 },
   convoy: { name: 'The lost convoy', text: 'Six army lorries, still packed. Nobody has come back from there yet.', hours: 4, cards: [4, 6], gives: [], skulls: [3, 5], from: 12, often: 1.4, weapon: 1 },
-  overnight: { name: 'Overnight trip', text: 'Too far for one day, and well worth the walk. They camp out there and come home at dawn.', hours: 0, cards: [8, 10], gives: [], skulls: [2, 3], from: 12, often: 0, weapon: 2 },
+  overnight: { name: 'Overnight trip', text: 'Too far for one day. They come home at dawn, with better loot.', hours: 0, cards: [8, 10], gives: [], skulls: [2, 3], from: 12, often: 0, weapon: 2 },
   call: { name: 'Voice on the radio', text: 'Somebody is stuck out there and needs a hand getting here.', hours: 3, cards: [0, 0], gives: [], skulls: [1, 1], from: 2, often: 0 },
 };
 /** An overnight trip comes up every few days, never on a boss night, and always leaves this many people at home. */
