@@ -9,7 +9,7 @@ import { DX, DY } from './sim/grid.ts';
 import { pictures } from './view/models.ts';
 import { View } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
-import { backupHtml, banner, below, clearHtml, doorHtml, drawHud, freshHtml, gain, giftHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, weaponsHtml, workHtml } from './hud.ts';
+import { backupHtml, banner, below, clearHtml, doorHtml, drawHud, freshHtml, gain, giftHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, weaponsHtml, workHtml } from './hud.ts';
 import type { Work } from './hud.ts';
 
 const KEY = 'scrapline.city', STEP = 1 / 60;
@@ -18,7 +18,7 @@ const view = new View(canvas);
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
 /** Every page that can cover the base. */
-type Page = { at: 'title' | 'pause' | 'missions' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
+type Page = { at: 'title' | 'pause' | 'missions' } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
 let game = new Game(Date.now() % 1e9);
 let page: Page | null = { at: 'title' };
 let tab: Tab | null = null, tool: Kind | null = null, picked: Building | null = null, toss: Toss | null = null;
@@ -43,7 +43,7 @@ const fingers = new Map<number, { x: number; y: number }>();
 const saved = (): SaveData | null => { try { const s = JSON.parse(localStorage.getItem(KEY) ?? 'null'); return s?.v === 6 || s?.v === 5 ? s : null; } catch { return null; } };
 let warned = false;
 const store = () => {
-  if (game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore') return;
+  if (game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore' || page?.at === 'help') return;
   try { localStorage.setItem(KEY, JSON.stringify(game.save())); } catch { if (!warned) { warned = true; toast('Your game could not be saved here. Open the menu and use Copy backup to keep it safe.', true); } }
 };
 
@@ -111,7 +111,8 @@ function act(what: string) {
   if (what === 'busy') { if (game.busying) game.rest(); else game.keepBusy(); }
   if (what === 'leave' && wild) { game.leave(wild); store(); }
   if (what === 'continue') { const s = saved(); if (s) begin(Game.load(s)); }
-  if (what === 'close') { if (p?.at === 'mission') show({ at: 'missions' }); else if (p?.at === 'weapons' && p.who) show({ at: 'person', c: p.who }); else show(null); }
+  if (what === 'help') show({ at: 'help', back: p?.at === 'title' ? 'title' : 'pause' });
+  if (what === 'close') { if (p?.at === 'help') show({ at: p.back }); else if (p?.at === 'mission') show({ at: 'missions' }); else if (p?.at === 'weapons' && p.who) show({ at: 'person', c: p.who }); else show(null); }
   if (what === 'menu') show({ at: 'pause' });
   if (what === 'next') { if (game.report) game.report = null; else game.results.shift(); store(); }
   if (what === 'eat') { game.startDay(); store(); }
@@ -158,7 +159,7 @@ function pressed(b: HTMLButtonElement, e: MouseEvent) {
   if (d.why) { toast(d.why, true); play('deny'); return; }
   play('tap');
   if (d.do) act(d.do);
-  if (d.tab) { tab = d.tab as Tab; tool = null; }
+  if (d.tab) { if (!tab) idle(); tab = d.tab as Tab; tool = null; }
   if (d.build) { tool = d.build as Kind; spot = space(tool); }
   if (d.welcome && game.welcome(d.welcome as Who)) store();
   if (d.perk && game.choose(d.perk as Perk)) store();
@@ -382,6 +383,7 @@ function pages(): [string, string] | null {
   if (p?.at === 'title') return [titleHtml(saved()?.day ?? 0, installable), 'front'];
   if (p?.at === 'fresh') return [freshHtml(p.back || !!saved(), mood), ''];
   if (p?.at === 'pause') return [pauseHtml(game, hearing()), ''];
+  if (p?.at === 'help') return [helpHtml(), ''];
   if (p?.at === 'backup') return [backupHtml(p.text), ''];
   if (p?.at === 'restore') return [restoreHtml(p.found, p.back ? game : null), ''];
   if (game.report) return [reportHtml(game), 'sunrise'];
@@ -406,7 +408,7 @@ let last = performance.now(), owed = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const front = page?.at === 'title' || (page?.at === 'fresh' || page?.at === 'restore') && !page.back, cover = pages();
+  const front = page?.at === 'title' || page?.at === 'help' && page.back === 'title' || (page?.at === 'fresh' || page?.at === 'restore') && !page.back, cover = pages();
   { const is = cover ? `${page?.at},${!!game.report},${game.results.length},${game.gift.length},${game.morning},${game.door.length}` : ''; if (is !== coverIs) { coverIs = is; coverAt = now; } }
   document.getElementById('hud')!.hidden = front;
   modal(cover?.[0] ?? null, cover?.[1] ?? '');
