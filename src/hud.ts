@@ -9,6 +9,7 @@ import type { Class, Survivor, Weapon, Who } from './sim/crew.ts';
 import { hours } from './sim/game.ts';
 import type { Building, Card, Game, Mission, SaveData, Wild } from './sim/game.ts';
 import type { Risk, Why } from './sim/forecast.ts';
+import type { Editor } from './sim/edit.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 /** Only touches the page when something changed. */
@@ -45,6 +46,8 @@ const ART: Record<string, string> = {
   lock: '<rect x="4" y="10" width="16" height="11" rx="2" fill="#ffc83a"/><path d="M8 10V7a4 4 0 018 0v3" stroke="#dce6f0" stroke-width="2.6" fill="none"/>', star: '<path d="M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5 1.4-7.1-5.3-5 7.2-.9z" fill="currentColor"/>',
   crate: '<rect x="2" y="8" width="20" height="12" rx="2" fill="#4a90e0"/><path d="M2 12h20" stroke="#cfe6ff" stroke-width="2"/><path d="M4 8l2-4h12l2 4z" fill="#78b4f4"/><rect x="10" y="10" width="4" height="5" rx="1" fill="#ffd23a"/>',
   up: '<path d="M12 2l9 10h-5v9H8v-9H3z" fill="#fff"/>', move: '<path d="M12 1l4 5h-3v5h5V8l5 4-5 4v-3h-5v5h3l-4 5-4-5h3v-5H6v3l-5-4 5-4v3h5V6H8z" fill="#fff"/>', bin: '<path d="M5 8h14l-1.4 13H6.4z" fill="#fff"/><path d="M3 5h18v2.4H3zM9 2h6v3H9z" fill="#ffd0c0"/>',
+  undo: '<path d="M8 4L3 9l5 5M3.500 9H14a6 6 0 010 12H9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>', redo: '<path d="M16 4l5 5-5 5M20.500 9H10a6 6 0 000 12h5" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+  plan: '<path d="M12 1l3.500 4h-7zM12 23l3.500-4h-7zM1 12l4-3.500v7zM23 12l-4-3.500v7z" fill="#fff"/><rect x="7.500" y="7.500" width="9" height="9" rx="2" fill="#ffc83a"/>', box: '<path d="M3 10h18v10a2 2 0 01-2 2H5a2 2 0 01-2-2z" fill="#c4884a"/><path d="M12 1v9M8 6.500l4 4 4-4" stroke="#fff" stroke-width="2.600" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   turn: '<path d="M19 12a7 7 0 11-3-5.7" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M20 2v8h-8z" fill="#fff"/>', row: '<path d="M2 20V9l3-4 3 4v11zM9 20V9l3-4 3 4v11zM16 20V9l3-4 3 4v11z" fill="#fff"/>', stop: '<rect x="5" y="5" width="14" height="14" rx="3" fill="#fff"/>', bolt: '<path d="M14 1L4 14h6l-1 9 11-14h-7z" fill="#ffe45a"/>',
   bed: '<path d="M2 6v13M2 15h20v4M22 15v-3a3 3 0 00-3-3h-9v6" stroke="#fff" stroke-width="2.4" fill="none"/><circle cx="6" cy="11" r="2" fill="#fff"/>',
 };
@@ -171,13 +174,26 @@ export function drawHud(g: Game, ui: Ui) {
   const goal = g.dark || ui.page ? '' : goalHtml(g); $('goal').hidden = !goal || !!ui.tab; put('goal', goal);
   const open = g.missions.filter(m => !m.total).length;
   const can = g.dark ? g.guard.filter(c => c.level >= POWER_LEVEL) : [], ready = can.filter(c => g.ready(c)).length;
-  put('bl', g.dark ? can.length ? `<button class="big fire${ready ? ' some' : ''}" data-do="power" title="Use the next power that is ready">${icon('star')}<small>Power</small>${ready ? `<em>${ready}</em>` : ''}</button>` : '' : `<button class="big${ui.tab ? ' on' : ''}" data-do="build" title="Build (B)">${icon('hammer')}</button>`);
+  put('bl', g.dark ? can.length ? `<button class="big fire${ready ? ' some' : ''}" data-do="power" title="Use the next power that is ready">${icon('star')}<small>Power</small>${ready ? `<em>${ready}</em>` : ''}</button>` : '' : `<button class="big${ui.tab ? ' on' : ''}" data-do="build" title="Build (B)">${icon('hammer')}</button>${ui.tab || ui.page ? '' : `<button class="plan" data-do="edit" title="Edit the whole base (E)">${icon('plan')}<small>Edit</small></button>`}`);
   put('br', g.dark ? `<div class="throw">${TOSS_KEYS.filter(k => g.tosses[k]).map(k => `<button class="${ui.toss === k ? 'on' : ''}" data-toss="${k}" title="${TOSSES[k].hint}"${g.waits[k] > 0 ? ' disabled' : ''}>${icon(k)}<small>${g.waits[k] > 0 ? `${Math.ceil(g.waits[k])}s` : `${g.tosses[k]}/10`}</small></button>`).join('')}</div>${g.wave < WAVES.length ? '<button class="go" data-do="call">Call wave</button>' : ''}<button class="auto${g.auto ? ' yes' : ''}" data-do="auto" role="switch" aria-checked="${g.auto}" title="Auto play moves people and uses powers for you (T)">Auto<i></i></button>`
     : `<div class="next${ui.picked || ui.wild || ui.who ? ' shy' : ''}">${ui.tab || ui.tool || ui.moving ? '' : next}</div><button class="big" data-do="missions" title="Missions (V)">${icon('list')}${open ? `<em>${open}</em>` : ''}</button>`);
   $('crew').hidden = !!ui.tab || ui.moving || !!ui.tool; put('crew', cardsHtml(g, ui)); $('crew').classList.toggle('many', g.crew.length > 8); $('crew').classList.toggle('long', $('crew').scrollWidth > $('crew').clientWidth + 1);
   const panel = panelHtml(g, ui); $('panel').hidden = !panel; $('panel').className = ui.tab && !ui.tool && !ui.moving ? 'wide' : ''; put('panel', panel);
   const h = ui.hover, tip = $('tip'); tip.hidden = !h || h === ui.picked || !!ui.tool || !!ui.tab || ui.moving;
   if (h && !tip.hidden) { put('tip', `<h3>${BUILDINGS[h.kind].name}${h.level > 0 && topLevel(h.kind) > 1 ? ` ${h.level}` : ''}</h3><p>${g.dark ? `${Math.ceil(h.hp)} health` : g.status(h)}</p>`); tip.style.left = `${Math.min(ui.mx + 16, innerWidth - 266)}px`; tip.style.top = `${Math.min(ui.my + 16, innerHeight - 120)}px`; }
+}
+
+// ---------------------------------------------------------------- the edit mode
+
+export interface EditUi { row: Building[]; held: { kind: Kind; level: number } | null; stowing: boolean }
+/** The bars above and below the base while it is being rearranged. */
+export function drawEdit(ed: Editor | null, ui: EditUi) {
+  document.body.classList.toggle('editing', !!ed); $('edit').hidden = !ed;
+  if (!ed) return;
+  const n = ed.tray.length, one = ui.row[0], hint = ui.held ? isLine(ui.held.kind) ? 'Drag to draw a line.' : 'Tap where it goes.' : ui.stowing ? 'Tap or drag over things to put them away.' : one ? ui.row.length > 1 ? 'Drag to move all of it. Tap a corner again for the other row.' : 'Drag it anywhere. Drop it on another of its size to swap them.' : 'Drag anything to move it. Tap a fence to pick up the whole row.';
+  put('editbar', `<button class="hot" data-do="editcancel">Cancel</button><button class="sq" data-do="undo" title="Undo (Z)"${ed.canUndo ? '' : ' disabled'}>${icon('undo')}</button><button class="sq" data-do="redo" title="Redo"${ed.canRedo ? '' : ' disabled'}>${icon('redo')}</button><p>${hint}</p><button class="go" data-do="editsave"${n ? ` aria-disabled="true" data-why="Put the last ${n} back first"` : ''}>${n ? `${n} to place` : 'Save'}</button>`);
+  const can = ui.row.some(b => b.kind !== 'core');
+  put('tray', `<div class="tools">${one && !ui.held ? `${ui.row.length > 1 ? tile('turn', 'Turn', 'data-do="editturn"') : ''}${can ? tile('box', 'Put away', 'data-do="stow"') : ''}` : `${tile('box', 'Put away', 'data-do="stowing"', ui.stowing ? 'on' : '')}${tile('bin', 'Clear all', 'data-do="stowall"', 'dull')}`}</div>${n ? `<div class="piles">${ed.piles.map(p => `<button data-held="${p.kind},${p.level}" class="${ui.held?.kind === p.kind && ui.held.level === p.level ? 'on' : ''}" title="${BUILDINGS[p.kind].name}">${housePic(p.kind, p.level)}<b>×${p.n}</b><small>${BUILDINGS[p.kind].name}${topLevel(p.kind) > 1 && p.level ? ` ${p.level}` : ''}</small></button>`).join('')}</div>` : ''}`);
 }
 
 // ---------------------------------------------------------------- pages
@@ -194,7 +210,7 @@ export function modal(html: string | null, cls = '') {
 export function below() { const m = $('modal'); m.classList.toggle('more', m.scrollHeight - m.clientHeight - m.scrollTop > 12); }
 const MORE = '<p class="below">More below ▼</p>';
 const board = (title: string, body: string, close = true, cls = '') => `<div class="board ${cls}"><h2>${title}</h2>${close ? closer : ''}<div class="scroll">${body}</div></div>`;
-const HELP = `<ul class="help"><li><b>By day</b> your survivors build and go on missions. Each job takes hours, and the clock waits for you while anybody is free.</li><li><b>Trees and rocks</b> can be cleared for supplies and space. Gold finishes any job at once.</li><li><b>Everyone eats</b> in the morning, and needs ammo at night.</li><li><b>At night</b> they shoot from the rooftops. Drag a face to a roof to move somebody, and double tap the roof to get them there at once. Drop the face on the ground to have them aim there. Or leave it on auto play.</li><li><b>A jukebox</b> draws zombies to it. Leave a gap in your fence, put the jukebox just inside, and fill the gap with traps.</li><li><b>If the main house falls</b> you go back to the last checkpoint day and keep everything you have built.</li></ul>
+const HELP = `<ul class="help"><li><b>By day</b> your survivors build and go on missions. Each job takes hours, and the clock waits for you while anybody is free.</li><li><b>Edit</b> lets you move the whole base around for free. Nothing changes until you save.</li><li><b>Trees and rocks</b> can be cleared for supplies and space. Gold finishes any job at once.</li><li><b>Everyone eats</b> in the morning, and needs ammo at night.</li><li><b>At night</b> they shoot from the rooftops. Drag a face to a roof to move somebody, and double tap the roof to get them there at once. Drop the face on the ground to have them aim there. Or leave it on auto play.</li><li><b>A jukebox</b> draws zombies to it. Leave a gap in your fence, put the jukebox just inside, and fill the gap with traps.</li><li><b>If the main house falls</b> you go back to the last checkpoint day and keep everything you have built.</li></ul>
 <p class="keys touch"><kbd>Drag</kbd> move the view <kbd>Pinch</kbd> zoom <kbd>Tap</kbd> choose</p><p class="keys mouse"><kbd>Drag</kbd> move the view <kbd>Scroll</kbd> zoom <kbd>B</kbd> build <kbd>V</kbd> missions <kbd>1</kbd>–<kbd>0</kbd> powers <kbd>T</kbd> auto <kbd>Space</kbd> pause the night <kbd>M</kbd> sound <kbd>N</kbd> music</p>`;
 export const helpHtml = () => board('How to play', `${HELP}<div class="end"><button class="go" data-do="close">Got it</button><button data-do="guide">Zombie guide</button></div>`);
 export const titleHtml = (day: number, install = false) => `<div class="title"><h1>Scrapline</h1><p>Build by day. Survive the night.</p><div class="end">${day ? `<button class="go play" data-do="continue">Play<small>Day ${day}</small></button>` : '<button class="go play" data-do="new">Play</button>'}</div><div class="end less">${day ? '<button data-do="new">New base</button>' : '<button data-do="restore">Restore backup</button>'}<button data-do="help">How to play</button></div>${install ? '<p class="install">To install it, tap Share, then Add to Home Screen.</p>' : ''}</div>`;

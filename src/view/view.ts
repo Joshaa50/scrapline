@@ -90,6 +90,8 @@ export class View {
   /** The lantern one zombie in a wave carries, and the light it throws on the ground. */
   private lamps: { bulb: THREE.Mesh; pool: THREE.Mesh }[] = [];
   private booms: { m: THREE.Mesh; t: number; r: number }[] = [];
+  /** The whole base is being rearranged, so the grid stays on. */
+  planning = false;
   /** Where the camera looks, and how far out it is. */
   focus = { x: MID, y: MID, zoom: 1.5 };
   private look = new THREE.Vector3(MID, 0, MID);
@@ -387,7 +389,7 @@ export class View {
     this.syncBuildings(game);
 
     const season = SEASONS[chapterOf(game.day) - 1], turn = 1 - Math.exp(-dt * 0.8);
-    this.show += ((cursor ? 1 : 0) - this.show) * (1 - Math.exp(-dt * 9)); this.lawn.opacity = this.show; for (const e of this.kerb) e.visible = this.show > 0.3;
+    this.show += ((cursor || this.planning ? 1 : 0) - this.show) * (1 - Math.exp(-dt * 9)); this.lawn.opacity = this.show; for (const e of this.kerb) e.visible = this.show > 0.3;
     for (const m of [this.ground, this.lawn]) { m.color.lerp(COL.setHex(season.ground), turn); m.emissive.lerp(COL.setHex(season.glow), turn); }
     foliage.color.lerp(COL.setHex(season.tree), turn);
 
@@ -589,7 +591,7 @@ export class View {
     if (who) { this.ring.visible = true; this.ring.position.set(who.x, 0.06, who.y); this.ring.scale.setScalar(game.reach(who)); }
   }
   private drawCursor(game: Game, c: BuildCursor | null, hint: Building | null, picked: Building[]) {
-    this.grid.visible = !!c;
+    this.grid.visible = !!c || this.planning;
     this.ring.visible = false; for (const g of this.ghosts) g.visible = false;
     for (const o of this.built.values()) o.mesh.visible = !c?.moving.includes(o.b);
     this.hint.visible = !!hint;

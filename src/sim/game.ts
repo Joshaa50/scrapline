@@ -281,6 +281,11 @@ export class Game {
     if (!isQuick(kind)) this.begin(b, 'build', by!);
     return b;
   }
+  /** For the edit mode: these are the buildings standing for now, wherever they have been put. */
+  arrange(list: Building[]) {
+    this.buildings = list; this.changed();
+    for (const c of this.crew) if (!c.go) Object.assign(c, this.place(c));
+  }
   move(b: Building, x: number, y: number) { return this.moveAll([b], [{ x, y }]); }
   /** Is there room for all of these at once? They may overlap with where they stand now. */
   fitsAll(list: Building[], spots: Spot[]) {

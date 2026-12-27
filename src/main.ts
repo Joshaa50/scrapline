@@ -1,6 +1,7 @@
 import { BUILDINGS, TABS, ZOMBIES, byTab, isBossNight, isLine, isQuick } from './sim/data.ts';
 import type { Kind, Mood, Perk, Tab, Toss } from './sim/data.ts';
 import { packSave, readSave } from './sim/backup.ts';
+import { Editor } from './sim/edit.ts';
 import { Forecast, outlook } from './sim/forecast.ts';
 import { Game } from './sim/game.ts';
 import type { Building, Mission, SaveData, Spot, Wild } from './sim/game.ts';
@@ -9,8 +10,9 @@ import type { Survivor, Weapon, Who } from './sim/crew.ts';
 import { DX, DY } from './sim/grid.ts';
 import { pictures } from './view/models.ts';
 import { View } from './view/view.ts';
+import type { BuildCursor } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
-import { backupHtml, banner, below, clearHtml, doorHtml, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
+import { backupHtml, banner, below, clearHtml, doorHtml, drawEdit, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
 import type { Work } from './hud.ts';
 
 const KEY = 'scrapline.city', STEP = 1 / 60;
@@ -35,6 +37,10 @@ let moving: { list: Building[]; off: Spot[] } | null = null;
 let who: Survivor | null = null;
 /** A survivor's card being dragged. */
 let drag: { c: Survivor; x: number; y: number; far: boolean } | null = null;
+/** Rearranging the whole base. `held` is what is being put back from the tray, and `stowing` puts away whatever is touched. */
+let edit: Editor | null = null, carry: { kind: Kind; level: number } | null = null, stowing = false;
+/** One finger at work in the edit mode. */
+let grip: { how: 'pan' | 'drag' | 'lay' | 'set' | 'stow'; b: Building | null; list: Building[]; off: Spot[]; from: Spot; cell: Spot; mark: number; moved: number; x: number; y: number } | null = null;
 let mood: Mood = 'tense', speed = 1, paused = false, saveIn = 4;
 /** What a held mouse button is doing: panning, dragging what is selected, laying a fence, or picking a length of it. */
 let press: { how: 'pan' | 'place' | 'drag' | 'lay' | 'reach' | 'toss'; laid: Building[]; from: { x: number; y: number }; moved: number; x: number; y: number; cell: { x: number; y: number } | null } | null = null;
@@ -44,7 +50,8 @@ const fingers = new Map<number, { x: number; y: number }>();
 const saved = (): SaveData | null => { try { const s = JSON.parse(localStorage.getItem(KEY) ?? 'null'); return s?.v === 6 || s?.v === 5 ? s : null; } catch { return null; } };
 let warned = false;
 const store = () => {
-  if (game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore' || page?.at === 'help' || page?.at === 'guide') return;
+  // Half way through rearranging, things may be put away, so the last whole base stays the saved one.
+  if (edit || game.dark || page?.at === 'title' || page?.at === 'fresh' || page?.at === 'restore' || page?.at === 'help' || page?.at === 'guide') return;
   try { localStorage.setItem(KEY, JSON.stringify(game.save())); } catch { if (!warned) { warned = true; toast('Your game could not be saved here. Open the menu and use Copy backup to keep it safe.', true); } }
 };
 
@@ -68,7 +75,7 @@ function wholeRow(b: Building) {
   select(b, row.length > 1 && (row.length < same.length || other.length < 2) ? same : other);
 }
 function home(zoom: number) { const c = game.center(game.core); Object.assign(view.focus, { x: c.x, y: c.y, zoom }); }
-function begin(g: Game) { game = g; idle(); view.settle(g.day); home(1.15); show(null); }
+function begin(g: Game) { edit = null; game = g; idle(); view.settle(g.day); home(1.15); show(null); }
 const handy = () => [...game.free].sort((a, b) => game.stat(b, 'crafting') - game.stat(a, 'crafting'))[0] ?? null;
 /** Tries to put a backup on the clipboard. If the browser says no, it is shown to be copied by hand. */
 async function backup() {
@@ -93,8 +100,22 @@ function firePower() {
 /** Opens the page for choosing who does a job, with the best person already picked. */
 function hire(work: Work) { const best = handy(); show({ at: 'work', work, who: best }); if (!best) toast('Everyone is busy', true); }
 
+function endEdit() { edit = null; carry = null; stowing = false; grip = null; idle(); }
+/** The buttons of the edit mode. */
+function actEdit(what: string) {
+  const ed = edit!, turned = () => { const m = row[row.length >> 1]; return row.map(o => ({ x: m.x - (o.y - m.y), y: m.y + (o.x - m.x) })); };
+  if (what === 'editcancel') { ed.cancel(); endEdit(); }
+  if (what === 'editsave' && ed.whole) { endEdit(); store(); toast('Base saved'); play('build'); }
+  if (what === 'undo' || what === 'redo') { ed[what](); select(null); if (carry && !ed.next(carry.kind, carry.level)) carry = null; }
+  if (what === 'stowing') { stowing = !stowing; carry = null; select(null); }
+  if (what === 'stowall') { ed.stowAll(); stowing = false; select(null); }
+  if (what === 'stow') { ed.stow(row); select(null); }
+  if (what === 'editturn' && row.length > 1 && !ed.drop(row, turned())) { toast('No room to turn it here', true); play('deny'); }
+}
 function act(what: string) {
+  if (edit) { actEdit(what); return; }
   const b = picked, p = page;
+  if (what === 'edit' && !game.dark && !p) { store(); idle(); edit = new Editor(game); view.focus.zoom = Math.max(1.5, view.focus.zoom); return; }
   if (what === 'new') { store(); show({ at: 'fresh', back: p?.at === 'pause' }); }
   if (what === 'really') { const g = new Game(Date.now() % 1e9); g.mood = mood; begin(g); }
   if (what === 'title') show({ at: p?.at === 'fresh' && p.back || p?.at === 'restore' && p.back ? 'pause' : 'title' });
@@ -162,6 +183,7 @@ function pressed(b: HTMLButtonElement, e: MouseEvent) {
   if (d.why) { toast(d.why, true); play('deny'); return; }
   play('tap');
   if (d.do) act(d.do);
+  if (d.held && edit) { const [kind, level] = d.held.split(','), on = carry?.kind === kind && carry.level === +level; select(null); stowing = false; carry = on ? null : { kind: kind as Kind, level: +level }; }
   if (d.tab) { if (!tab) idle(); tab = d.tab as Tab; tool = null; }
   if (d.build) { tool = d.build as Kind; spot = space(tool); }
   if (d.welcome && game.welcome(d.welcome as Who)) store();
@@ -207,7 +229,7 @@ addEventListener('pointerdown', e => {
   tap = null;
   if (!b || e.button !== 0 || tooSoon(b)) return;
   if (b.hasPointerCapture(e.pointerId)) b.releasePointerCapture(e.pointerId);
-  if (e.pointerType === 'touch' && !b.dataset.card && b.closest('#modal,.shop,#crew')) tap = { id: e.pointerId, what: does(b), x: e.clientX, y: e.clientY }; else pressed(b, e);
+  if (e.pointerType === 'touch' && !b.dataset.card && b.closest('#modal,.shop,#crew,#tray')) tap = { id: e.pointerId, what: does(b), x: e.clientX, y: e.clientY }; else pressed(b, e);
 });
 addEventListener('pointermove', e => { if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null; });
 addEventListener('pointercancel', () => { tap = null; });
@@ -231,9 +253,66 @@ function roofAt(x: number, y: number, full = false) {
   return best;
 }
 
+/** The building under the pointer, counting how tall it looks. */
+function touched(x: number, y: number) {
+  const c = cellAt(x, y), under = game.at(c.x, c.y); if (under) return under;
+  let best: Building | null = null, near = touch ? 26 : 16;
+  for (const b of game.buildings) { const m = game.center(b), p = view.project(m.x, isLine(b.kind) ? 0.4 : 1, m.y), d = Math.hypot(p.x - x, p.y - y) / BUILDINGS[b.kind].size; if (d < near) { near = d; best = b; } }
+  return best;
+}
+/** Every tile from one to another, so a quick finger leaves no holes. */
+function steps(a: Spot, b: Spot, f: (x: number, y: number) => void) {
+  let { x, y } = a;
+  for (let n = 0; n < 90 && (x !== b.x || y !== b.y); n++) { const dx = b.x - x, dy = b.y - y; if (Math.abs(dx) >= Math.abs(dy)) x += Math.sign(dx); else y += Math.sign(dy); f(x, y); }
+}
+const heldAt = (x: number, y: number): Spot => { const q = view.pick(x, y), s = BUILDINGS[carry!.kind].size; return { x: Math.round(q.x - s / 2), y: Math.round(q.y - s / 2) }; };
+/** Where what is being dragged is right now. */
+const gripSpots = (): Spot[] => { const q = view.pick(grip!.x, grip!.y), dx = Math.round(q.x - grip!.from.x), dy = Math.round(q.y - grip!.from.y); return grip!.off.map(o => ({ x: o.x + dx, y: o.y + dy })); };
+function layOne(x: number, y: number) { if (edit && carry && edit.place(carry.kind, carry.level, x, y, true)) { play('build'); if (!edit.next(carry.kind, carry.level)) carry = null; } }
+function editDown(e: PointerEvent) {
+  const ed = edit!, q = view.pick(e.clientX, e.clientY), cell = cellAt(e.clientX, e.clientY), at = { b: null, list: [], off: [], from: q, cell, mark: ed.mark, moved: 0, x: e.clientX, y: e.clientY };
+  if (e.button !== 0) { grip = { how: 'pan', ...at }; return; }
+  if (carry) { grip = { how: isLine(carry.kind) ? 'lay' : 'set', ...at }; return; }
+  const b = touched(e.clientX, e.clientY);
+  if (stowing) { grip = { how: 'stow', ...at, b }; return; }
+  if (!b) { grip = { how: 'pan', ...at }; return; }
+  const list = row.includes(b) ? row : [b];
+  grip = { how: 'drag', ...at, b, list, off: list.map(o => ({ x: o.x, y: o.y })) };
+}
+function editMove(e: PointerEvent) {
+  const g = grip!; g.moved += Math.hypot(e.clientX - g.x, e.clientY - g.y);
+  if (g.how === 'pan' && g.moved > 5) { const a = view.pick(g.x, g.y), b = view.pick(e.clientX, e.clientY); view.focus.x += a.x - b.x; view.focus.y += a.y - b.y; }
+  g.x = e.clientX; g.y = e.clientY;
+  if (g.moved <= 8) return;
+  const c = cellAt(e.clientX, e.clientY);
+  // The first tile is only touched once it is plain that this is not a pinch.
+  if (g.how === 'lay' && carry) { if (edit!.mark === g.mark) layOne(g.cell.x, g.cell.y); steps(g.cell, c, layOne); g.cell = c; }
+  if (g.how === 'stow') { if (g.b) { edit!.stow([g.b]); g.b = null; } steps(g.cell, c, (x, y) => { const b = game.at(x, y); if (b && edit!.stow([b])) play('tap'); }); g.cell = c; }
+  if (g.how === 'drag' && !row.includes(g.b!)) select(g.b, g.list);
+}
+function editUp(e: PointerEvent) {
+  const g = grip!, ed = edit!; grip = null; g.x = e.clientX; g.y = e.clientY;
+  const still = g.moved <= (touch ? 10 : 5);
+  if (g.how === 'lay' && still) layOne(g.cell.x, g.cell.y);
+  if (g.how === 'set' && carry) { const p = heldAt(g.x, g.y); if (ed.place(carry.kind, carry.level, p.x, p.y)) { play('build'); if (!ed.next(carry.kind, carry.level)) carry = null; } else { toast('No room there', true); play('deny'); } }
+  if (g.how === 'stow' && still && g.b && ed.stow([g.b])) play('tap');
+  if (g.how === 'drag') {
+    if (still) { const b = g.b!; if (isLine(b.kind)) { if (row.includes(b)) wholeRow(b); else { select(b); wholeRow(b); } } else select(row.includes(b) ? null : b); play('tap'); }
+    else { grip = g; const to = gripSpots(); grip = null; if (ed.drop(g.list, to)) play('build'); else { toast('No room there', true); play('deny'); } }
+  }
+  if (g.how === 'pan' && still) select(null);
+  ed.join(g.mark);
+}
+
 canvas.addEventListener('pointerdown', e => {
   startSound();
   if (page) return;
+  if (edit) {
+    Object.assign(mouse, { x: e.clientX, y: e.clientY }); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.setPointerCapture(e.pointerId);
+    // A second finger means a pinch, so a stroke that had just begun is taken back.
+    if (fingers.size > 1) { if (grip && edit.mark > grip.mark) { edit.join(grip.mark); edit.undo(); } grip = null; } else editDown(e);
+    return;
+  }
   Object.assign(mouse, { x: e.clientX, y: e.clientY }); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   canvas.setPointerCapture(e.pointerId);
   if (fingers.size > 1) {
@@ -259,6 +338,7 @@ canvas.addEventListener('pointermove', e => {
     view.focus.zoom *= was / (Math.hypot(a.x - b.x, a.y - b.y) || 1); return;
   }
   if (f) { f.x = e.clientX; f.y = e.clientY; }
+  if (edit) { Object.assign(mouse, { x: e.clientX, y: e.clientY }); if (grip) editMove(e); return; }
   if (press) press.moved += Math.hypot(e.clientX - press.x, e.clientY - press.y);
   if (press?.how === 'place') { const a = view.pick(press.x, press.y), b = view.pick(e.clientX, e.clientY); spot = { x: spot.x + b.x - a.x, y: spot.y + b.y - a.y }; }
   if (press?.how === 'pan') {
@@ -296,6 +376,7 @@ const drop = (e: PointerEvent) => {
 };
 addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
 canvas.addEventListener('pointerup', e => {
+  if (edit) { fingers.delete(e.pointerId); if (grip) editUp(e); return; }
   if (press?.how === 'drag' && moving) { const to = spots(); if (to.some((p, i) => p.x !== moving!.list[i].x || p.y !== moving!.list[i].y)) game.moveAll(moving.list, to); moving = null; }
   else if (press?.how === 'toss') { const q = view.pick(e.clientX, e.clientY); if (toss && game.toss(toss, q.x, q.y)) toss = null; }
   else if (press?.how === 'lay') { if (!press.cell) { Object.assign(mouse, { x: e.clientX, y: e.clientY }); lay(); } }
@@ -311,7 +392,7 @@ canvas.addEventListener('pointerup', e => {
   }
   press = null; canvas.classList.remove('drag');
 });
-canvas.addEventListener('pointercancel', () => { press = null; moving = null; canvas.classList.remove('drag'); });
+canvas.addEventListener('pointercancel', () => { grip = null; press = null; moving = null; canvas.classList.remove('drag'); });
 addEventListener('contextmenu', e => { if (!(e.target as HTMLElement).closest('textarea')) e.preventDefault(); });
 addEventListener('wheel', e => { if (!page && !(e.target as HTMLElement).closest('#panel')) view.focus.zoom *= Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0028); }, { passive: true });
 addEventListener('blur', () => { keys.clear(); press = null; fingers.clear(); });
@@ -325,6 +406,8 @@ addEventListener('keydown', e => {
   if (k.startsWith('Arrow') || k === 'Space') e.preventDefault();
   if (e.repeat) return;
   keys.add(k);
+  if (edit) { if (k === 'Escape') { if (carry || stowing || picked) { carry = null; stowing = false; select(null); } else act('editcancel'); } if (k === 'KeyZ') act(e.shiftKey ? 'redo' : 'undo'); if (k === 'KeyX' && row.length) act('stow'); if (k === 'KeyR') act('editturn'); return; }
+  if (k === 'KeyE' && !game.dark) act('edit');
   if (k === 'Escape') { if (moving) moving = null; else if (toss) toss = null; else if (tool) tool = null; else if (tab || picked || who) idle(); else show({ at: 'pause' }); }
   if (k === 'KeyP') show({ at: 'pause' });
   if (k === 'Space' && game.dark) act('hold');
@@ -432,22 +515,27 @@ function frame(now: number) {
     // The view is turned an eighth, so across the screen is along the diagonal of the grid.
     const right = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), down = on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp');
     view.focus.x += (right + down) * pan; view.focus.y += (down - right) * pan;
-    if (!turned() && !(paused && game.dark)) for (owed += dt * (game.dark ? who || toss ? 0.15 : speed : 1); owed >= STEP; owed -= STEP) { const was = game.dark; game.tick(STEP); if (was && !game.dark) { idle(); store(); break; } }
+    if (!edit && !turned() && !(paused && game.dark)) for (owed += dt * (game.dark ? who || toss ? 0.15 : speed : 1); owed >= STEP; owed -= STEP) { const was = game.dark; game.tick(STEP); if (was && !game.dark) { idle(); store(); break; } }
     if (wild && !game.wild.includes(wild)) wild = null;
     if (picked && !row.every(b => game.buildings.includes(b))) select(null);
     if (game.dark) { tab = tool = moving = null; row = picked ? [picked] : []; } else toss = null;
   }
-  if (!front) { foresee(dt); if ((saveIn -= dt) <= 0) { saveIn = 4; store(); } }
+  if (!front && !edit) { foresee(dt); if ((saveIn -= dt) <= 0) { saveIn = 4; store(); } }
   if (front) { const c = game.center(game.core); Object.assign(view.focus, { x: c.x - 3.2, y: c.y + 3.2, zoom: 1.15 }); }
   if (!front) events();
   music(page?.at === 'pause' ? null : game.dark ? isBossNight(game.day) ? 'boss' : 'night' : 'day');
-  canvas.classList.toggle('tool', !!(tool || moving || toss));
+  canvas.classList.toggle('tool', !!(tool || moving || toss || carry || stowing));
+  view.planning = !!edit;
   const to = moving && !cover ? spots() : null, at = tool && !cover ? cornerAt(tool) : page?.at === 'work' && !page.work.b ? page.work : null, kind = tool ?? (page?.at === 'work' ? page.work.kind : null), q = toss ? view.pick(mouse.x, mouse.y) : null;
-  view.render(game, dt, to ? { spots: to.map((p, i) => ({ ...p, kind: moving!.list[i].kind, level: moving!.list[i].level })), moving: moving!.list, ok: game.fitsAll(moving!.list, to) }
-    : at && kind ? { spots: [{ x: at.x, y: at.y, kind, level: 1 }], moving: [], ok: game.fits(kind, at.x, at.y) } : null, null, row, who, toss && q ? { what: toss, x: q.x, y: q.y } : null);
+  let plan: BuildCursor | null = null;
+  if (edit && grip?.how === 'drag' && grip.moved > 8) { const want = gripSpots(), l = edit.land(grip.list, want); plan = { spots: (l?.spots ?? want).map((p, i) => ({ ...p, kind: grip!.list[i].kind, level: grip!.list[i].level })), moving: grip.list, ok: !!l }; }
+  else if (edit && carry && (grip?.how === 'set' || !touch && !grip)) { const p = heldAt(mouse.x, mouse.y); plan = { spots: [{ ...p, ...carry }], moving: [], ok: !!edit.land([edit.next(carry.kind, carry.level)!], [p]) }; }
+  view.render(game, dt, plan ?? (to ? { spots: to.map((p, i) => ({ ...p, kind: moving!.list[i].kind, level: moving!.list[i].level })), moving: moving!.list, ok: game.fitsAll(moving!.list, to) }
+    : at && kind ? { spots: [{ x: at.x, y: at.y, kind, level: 1 }], moving: [], ok: game.fits(kind, at.x, at.y) } : null), null, plan ? [] : row, who, toss && q ? { what: toss, x: q.x, y: q.y } : null);
   if (!front) {
     const c = cellAt(mouse.x, mouse.y), over = document.querySelector('#view:hover') && !cover && !press && matchMedia('(hover:hover)').matches ? game.at(c.x, c.y) : null;
     drawHud(game, { tab, tool, moving: !!moving, who, picked, wild, touch, row, hover: over, speed, paused, toss, risk: ahead?.job?.risk ?? null, why: asked ? ahead?.job?.why ?? null : null, mx: mouse.x, my: mouse.y, page: !!cover });
+    drawEdit(edit, { row, held: carry, stowing });
   }
   requestAnimationFrame(frame);
 }

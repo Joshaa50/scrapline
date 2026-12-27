@@ -17,6 +17,7 @@ Then open http://localhost:5199. `npm run build` also writes `dist/scrapline.htm
 - Tap the skull under the day bar to see tonight's zombies, what each is weak to and who has the right weapon. The right weapon does 40% more damage.
 - At night pick somebody and tap the ground to have them shoot whatever comes there first. Double tap a roof to get them there at once.
 - Days that end in 7, and from day 13 those that end in 3, are odd nights: rougher, with better loot.
+- Edit (E) rearranges the whole base for free. Drag anything, drop one building on another of its size to swap them, tap a fence to pick up its row, or put things away and draw them back in. Undo and redo as you like. Nothing counts until you press Save, and Cancel puts everything back.
 - Drag the ground or use WASD to move around. Scroll or pinch to zoom.
 - The hammer (B) builds. Choose who does the work. The clipboard (V) opens missions.
 - The day only moves while everyone is busy, or when you click Let time pass.
