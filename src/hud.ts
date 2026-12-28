@@ -6,6 +6,7 @@ import {
 import type { Bag, Item, Kind, Mood, Perk, Scout, Tab, Toss, ZKind } from './sim/data.ts';
 import { BEDS, CLASSES, MAX_SKILL, MAX_STARS, MODELS, PEOPLE, POWERS, POWER_LEVEL, ROOFS, STATS, STAT_KEYS, CLASS_KEYS, PELLETS, BURST, force, punch, scrapValue, starCost, xpNeeds } from './sim/crew.ts';
 import type { Class, Model, Survivor, Weapon, Who } from './sim/crew.ts';
+import { SOURCES, lacks, nextStep } from './sim/next.ts';
 import { hours, listing } from './sim/game.ts';
 import type { Building, Card, Game, Mission, SaveData, Wild } from './sim/game.ts';
 import type { Risk, Why } from './sim/forecast.ts';
@@ -66,7 +67,7 @@ const costHtml = (cost: Bag, have: Bag) => `<span class="cost">${ITEM_KEYS.filte
 /** Supplies that have just changed give a little jump. */
 const had: Partial<Record<Item, number>> = {}, jumped: Partial<Record<Item, number>> = {};
 const jump = (g: Game, k: Item) => { if (had[k] !== undefined && had[k] !== g.stash[k]) jumped[k] = performance.now(); had[k] = g.stash[k]; return performance.now() - (jumped[k] ?? -1e9) < 450 ? 'jump' : ''; };
-const pile = (g: Game, keys: Item[] = ['wood', 'stone', 'metal', 'gold']) => `<div class="pile">${keys.map(k => `<span class="${jump(g, k)}" title="${ITEMS[k].name}">${icon(k)}<b>${g.stash[k]}</b></span>`).join('')}</div>`;
+const pile = (g: Game, keys: Item[] = ['wood', 'stone', 'metal', 'gold']) => `<button class="pile" data-do="supplies">${keys.map(k => `<span class="${jump(g, k)}" title="${ITEMS[k].name}">${icon(k)}<b>${g.stash[k]}</b></span>`).join('')}</button>`;
 /** A chunky button with a picture over its name. */
 const tile = (pic: string, name: string, does: string, cls = '', more = '') => `<button class="tile ${cls}" ${does}>${icon(pic)}<b>${name}</b>${more}</button>`;
 const closer = '<button class="x" data-do="close" aria-label="Close">✕</button>';
@@ -98,35 +99,16 @@ export function shout(who: Who, x: number, y: number) {
 
 // ---------------------------------------------------------------- a helping hand
 
-/** `kind` is something to build, and `out` a mission, so tapping the goal opens the right page. */
-interface Goal { title: string; text: string; kind?: Kind; out?: boolean; done: (g: Game) => boolean }
-const has = (g: Game, k: Kind, n = 1) => g.count(k) >= n;
-const GOALS: Goal[] = [
-  { title: 'Put somebody to work', text: 'Tap the hammer and build a watchtower. Marlow is the best builder.', kind: 'tower', done: g => has(g, 'tower') || g.day > 2 },
-  { title: 'Send somebody out', text: 'Tap the clipboard, choose a mission and choose who goes.', out: true, done: g => g.done > 0 || g.missions.some(m => m.total) || g.day > 2 },
-  { title: 'Clear some space', text: 'Trees and rocks are in the way, and worth having. Tap one and choose somebody.', done: g => g.cut > 0 || g.wild.some(w => w.total) || g.day > 3 },
-  { title: 'Survive your first night', text: 'When the day is over, tap Start night.', done: g => g.day > 1 },
-  { title: 'Build a radio mast', text: 'Then people who need help can reach you.', kind: 'radio', done: g => has(g, 'radio') || g.day > 6 },
-  { title: 'Make beds', text: 'Build a shack, so there is room for more survivors.', kind: 'shelter', done: g => g.beds > 4 || g.day > 9 },
-  { title: 'Set a trap', text: 'Under Defences, put a powder keg where zombies come in. Tap it at night to set it off.', kind: 'keg', done: g => has(g, 'keg') || g.day > 8 },
-  { title: 'Rescue somebody', text: 'Look for a voice on the radio in your missions.', out: true, done: g => g.everyone.length > 2 },
-  { title: 'Build a bunkhouse', text: 'Beds for four more. Eight work each day, and the rest sleep there.', kind: 'bunk', done: g => has(g, 'bunk') || g.everyone.length < 5 || g.beds > g.everyone.length },
-  { title: 'Look after the hurt', text: 'Build a sickbay. Anyone hurt in the night gets better sooner there.', kind: 'sickbay', done: g => has(g, 'sickbay') || !g.limit('sickbay') || !g.everyone.some(c => c.hurt) },
-  { title: 'Improve the main house', text: 'Tap it, then Upgrade. Everything else depends on its level.', done: g => g.hq > 1 },
-  { title: 'Keep the ammo coming', text: 'Build an ammo bench. Everyone needs ammo every night.', kind: 'press', done: g => has(g, 'press') || g.day > 12 },
-  { title: 'Play them some music', text: 'Zombies go for a jukebox first. Put one where your people can shoot, with traps in front.', kind: 'juke', done: g => has(g, 'juke') || g.day > 14 },
-  { title: 'Put up a fence', text: 'Under Defences. Drag to draw it, and select a length to move or upgrade it.', kind: 'wall', done: g => has(g, 'wall', 8) || g.day > 14 },
-];
-function goalHtml(g: Game) {
-  const wreck = g.buildings.find(b => b.hp <= 0 && !b.doing), o = GOALS.find(o => !o.done(g)), card = (title: string, text: string, does = '') => does ? `<button class="aim" ${does}><h3>${title}<i>▶</i></h3><p>${text}</p></button>` : `<div class="aim"><h3>${title}</h3><p>${text}</p></div>`;
-  if (wreck) return card(`Rebuild the ${BUILDINGS[wreck.kind].name.toLowerCase()}`, 'It was wrecked in the night. Tap it and choose somebody to mend it.');
-  const c = g.everyone.find(c => g.canLevel(c)); if (c && g.day > 1) return card(`${PEOPLE[c.id].name} can level up`, 'Tap here to choose it.', `data-person="${c.id}"`);
-  return o ? card(o.title, o.text, o.out ? 'data-do="missions"' : o.kind ? `data-tab="${BUILDINGS[o.kind].tab}"` : '') : '';
-}
+/** What to do next. The whole card is a button that goes there. */
+function goalHtml(g: Game) { const o = nextStep(g); return o ? `<button class="aim" data-do="step"><h3>${o.title}<i>▶</i></h3><p>${o.text}</p></button>` : ''; }
+/** Why something cannot be had yet, and where to find what it needs. */
+const whyNot = (g: Game, why: string | null, cost: Bag) => { const k = why?.startsWith('Needs') ? lacks(g, cost) : null; return k ? `${why}. ${SOURCES[k].get}` : why ?? ''; };
+/** A button that cannot be used says why when it is tapped. */
+const off = (why: string) => why ? ` aria-disabled="true" data-why="${why}"` : '';
 
 // ---------------------------------------------------------------- the main screen
 
-export interface Ui { tab: Tab | null; tool: Kind | null; moving: boolean; who: Survivor | null; picked: Building | null; wild: Wild | null; touch: boolean; row: Building[]; hover: Building | null; speed: number; paused: boolean; toss: Toss | null; /** How tonight looks, or null while it is being worked out. */ risk: Risk | null; /** Why, once somebody has asked. */ why: Why | null; mx: number; my: number; page: boolean }
+export interface Ui { tab: Tab | null; tool: Kind | null; moving: boolean; /** Something in the build menu to point at. */ point: Kind | null; who: Survivor | null; picked: Building | null; wild: Wild | null; touch: boolean; row: Building[]; hover: Building | null; speed: number; paused: boolean; toss: Toss | null; /** How tonight looks, or null while it is being worked out. */ risk: Risk | null; /** Why, once somebody has asked. */ why: Why | null; mx: number; my: number; page: boolean }
 
 function cardsHtml(g: Game, ui: Ui) {
   return (g.dark ? g.guard : g.crew).map((c, i) => {
@@ -148,8 +130,8 @@ function panelHtml(g: Game, ui: Ui): string {
   if (ui.who && ui.who.job) return '';
   if (ui.who) return `<div class="hint"><span><b>${PEOPLE[ui.who.id].name}:</b> ${g.dark ? 'tap a gold circle to move, or the ground to aim there.' : 'tap a gold circle.'}</span>${g.dark ? '' : `<button data-person="${ui.who.id}">Their page</button>`}</div>`;
   if (ui.tab && !g.dark) return `<div class="build"><nav>${TABS.map(t => `<button data-tab="${t}" class="${ui.tab === t ? 'on' : ''}">${t}</button>`).join('')}<button class="x" data-do="build" aria-label="Close">✕</button></nav><div class="shop">${byTab(ui.tab).map(k => {
-    const d = BUILDINGS[k], why = g.buildProblem(k), locked = !g.limit(k);
-    return `<button class="item${locked ? ' locked' : why ? '' : ' can'}" data-build="${k}"${why ? ` aria-disabled="true" data-why="${why}"` : ''} title="${d.hint}"><h4>${d.name}</h4><span class="meta">${icon('hammer')}${g.count(k)}/${g.limit(k)}${isQuick(k) ? '' : ` ${icon('clock')}${hours(d.hours)}`}</span>${housePic(k, 1)}<span class="price">${locked || why && why !== 'Not enough yet' ? `<em>${why}</em>` : costHtml(d.cost, g.stash)}</span></button>`;
+    const d = BUILDINGS[k], why = g.buildProblem(k), locked = !g.limit(k), poor = !!why && !!g.missing(d.cost) && g.count(k) < g.limit(k);
+    return `<button class="item${locked ? ' locked' : why ? '' : ' can'}${ui.point === k ? ' point' : ''}" data-build="${k}"${off(whyNot(g, why, d.cost))} title="${d.hint}"><h4>${d.name}</h4><span class="meta">${icon('hammer')}${g.count(k)}/${g.limit(k)}${isQuick(k) ? '' : ` ${icon('clock')}${hours(d.hours)}`}</span>${housePic(k, 1)}<span class="price">${locked || why && !poor ? `<em>${why}</em>` : costHtml(d.cost, g.stash)}</span></button>`;
   }).join('')}</div></div>`;
   const rush = (c: Survivor | null) => c ? tile('bolt', 'Finish now', `data-rush="${c.id}"`, 'hot', costHtml({ gold: g.rushCost(c) }, g.stash)) : '';
   if (ui.wild && !g.dark) { const w = ui.wild, c = g.clearer(w); return `<div class="about"><h3>${WILD[w.kind].name}</h3><p>${c ? `${PEOPLE[c.id].name} is clearing it. ${hours(w.left)} to go.` : 'Clear it to make room, and keep what you get.'}</p></div><div class="acts">${c ? `${rush(c)}${tile('stop', 'Stop work', 'data-do="leave"')}` : tile('axe', 'Clear it', 'data-do="clear"', 'go', `<span class="cost">+${costHtml(g.wildGives(w), g.wildGives(w))}</span>`)}</div>`; }
@@ -159,16 +141,16 @@ function panelHtml(g: Game, ui: Ui): string {
   if (g.dark) return `<div class="about"><h3>${d.name}</h3><p>${isFlat(b.kind) ? d.hint : b.hp > 0 ? `${Math.ceil(b.hp)} of ${maxHp(b.kind, b.level)} health` : 'Wrecked'}</p></div>`;
   if (many) {
     const low = g.weakest(ui.row), one = upgradeCost(b.kind, low[0].level), sum: Bag = {}; for (const k of ITEM_KEYS) if (one?.[k]) sum[k] = one[k]! * low.length;
-    return `<span class="shot">${housePic(b.kind, Math.max(1, b.level))}</span><div class="about"><h3>${ui.row.length} ${d.name.toLowerCase()} pieces</h3><p>Drag them to move them together.</p></div><div class="acts">${tile('up', `Upgrade ${low.length}`, `data-do="upgrade"${g.upgradeProblem(low[0]) ? ' disabled' : ''}`, 'go', costHtml(sum, g.stash))}${tile('move', 'Move', 'data-do="move"')}${tile('turn', 'Turn', 'data-do="turn"')}${tile('row', 'Whole row', 'data-do="row"')}${tile('bin', 'Remove', 'data-do="remove"', 'dull')}</div>`;
+    return `<span class="shot">${housePic(b.kind, Math.max(1, b.level))}</span><div class="about"><h3>${ui.row.length} ${d.name.toLowerCase()} pieces</h3><p>Drag them to move them together.</p></div><div class="acts">${tile('up', `Upgrade ${low.length}`, `data-do="upgrade"${off(whyNot(g, g.upgradeProblem(low[0]), one))}`, 'go', costHtml(sum, g.stash))}${tile('move', 'Move', 'data-do="move"')}${tile('turn', 'Turn', 'data-do="turn"')}${tile('row', 'Whole row', 'data-do="row"')}${tile('bin', 'Remove', 'data-do="remove"', 'dull')}</div>`;
   }
   const same = isLine(b.kind) ? g.buildings.filter(o => o.kind === b.kind && o.level === b.level).length : 0, all: Bag = {}; for (const k of ITEM_KEYS) if (cost[k]) all[k] = cost[k]! * same;
-  const acts = b.doing ? `${rush(g.builder(b))}${tile('stop', 'Stop work', 'data-do="stop"')}` : b.hp <= 0 ? tile('hammer', 'Rebuild', 'data-do="fix"', 'go') : `${topLevel(b.kind) > 1 ? tile('up', 'Upgrade', `data-do="upgrade"${why ? ` disabled title="${why}"` : ''}`, 'go', costHtml(cost, g.stash)) : ''}${same > 1 ? `${tile('up', `All ${same}`, `data-do="upgradeall"${why ? ' disabled' : ''}`, '', costHtml(all, g.stash))}${tile('row', 'Whole row', 'data-do="row"')}` : ''}`;
+  const acts = b.doing ? `${rush(g.builder(b))}${tile('stop', 'Stop work', 'data-do="stop"')}` : b.hp <= 0 ? tile('hammer', 'Rebuild', 'data-do="fix"', 'go') : `${topLevel(b.kind) > 1 ? tile('up', 'Upgrade', `data-do="upgrade"${off(whyNot(g, why, cost))}`, 'go', costHtml(cost, g.stash)) : ''}${same > 1 ? `${tile('up', `All ${same}`, `data-do="upgradeall"${off(whyNot(g, why, cost))}`, '', costHtml(all, g.stash))}${tile('row', 'Whole row', 'data-do="row"')}` : ''}`;
   return `<span class="shot">${housePic(b.kind, Math.max(1, b.level))}</span><div class="about"><h3>${d.name}${topLevel(b.kind) > 1 && b.level ? ` <small>Level ${b.level}</small>` : ''}</h3><p>${g.status(b)}</p>${why && !b.doing && b.hp > 0 && topLevel(b.kind) > 1 ? `<p class="why">${why}</p>` : ''}</div><div class="acts">${acts}${b.kind === 'bunk' && b.level > 0 ? tile('people', 'Team', 'data-do="team"', 'go') : ''}${tile('move', 'Move', 'data-do="move"')}${b.kind === 'core' ? '' : tile('bin', 'Remove', 'data-do="remove"', 'dull')}</div>`;
 }
 
 export function drawHud(g: Game, ui: Ui) {
   document.body.classList.toggle('night', g.dark);
-  const meter = (k: Item) => `<div class="meter ${g.stash[k] < (k === 'food' ? g.appetite : g.needsAmmo) ? 'low' : ''} ${jump(g, k)}" title="${ITEMS[k].name}. You need ${k === 'food' ? `${g.appetite} every morning` : `${g.needsAmmo} every night`}.">${icon(k)}<span><i style="width:${pct(g.stash[k] / g.storage)}"></i><b>${g.stash[k]}/${g.storage}</b></span></div>`;
+  const meter = (k: Item) => `<button data-do="supplies" class="meter ${g.stash[k] < (k === 'food' ? g.appetite : g.needsAmmo) ? 'low' : ''} ${jump(g, k)}" title="${ITEMS[k].name}. You need ${k === 'food' ? `${g.appetite} every morning` : `${g.needsAmmo} every night`}.">${icon(k)}<span><i style="width:${pct(g.stash[k] / g.storage)}"></i><b>${g.stash[k]}/${g.storage}</b></span></button>`;
   put('stash', g.dark ? `<div class="meter house">${icon('heart')}<span><i style="width:${pct(g.core.hp / maxHp('core', g.hq))}"></i><b>${Math.ceil(g.core.hp)}/${maxHp('core', g.hq)}</b></span></div><div class="kills">${icon('skull')}<b>${g.tonight}</b></div>`
     : `<em class="ring" style="--p:${pct(g.xp / rankNeeds(g.rank))}" title="Your rank. ${g.xp} of ${rankNeeds(g.rank)} experience. A new rank brings a crate."><b>${g.rank}</b></em>${meter('food')}${meter('ammo')}<button class="kills" data-do="team" title="Who is in the base today">${icon('people')}<b>${g.crew.length}/${g.spaces}</b>${g.resting.length ? `${icon('bed')}<b>${g.resting.length}</b>` : ''}<i>▶</i></button>${pile(g)}`);
   let next = '';
@@ -178,15 +160,15 @@ export function drawHud(g: Game, ui: Ui) {
   } else {
     const all = g.hour >= DAY - 0.01, wait = g.working && !g.running && !all, busy = g.busying ? '<button data-do="busy" title="Stop finding them work">Stop</button>' : g.hasChores ? '<button class="busy" data-do="busy" title="They mend wrecks, then clear trees and rocks. It uses up the day.">Keep them busy<small>Clears trees, uses the day</small></button>' : '';
     put('top', `<div class="day">${icon('sun')}<span class="track"><i style="width:${pct(g.hour / DAY)}"></i><b>Day ${g.day}<small>${g.running ? 'Working…' : g.hoursLeft < 0.09 ? 'Getting dark' : `${hours(g.hoursLeft)} left`}</small></b><u style="left:${pct(g.hour / DAY)}">${icon('clock')}</u>${g.guard.filter(c => c.job).map(c => `<u class="ends" title="${PEOPLE[c.id].name}" style="left:${pct((g.hour + g.hoursOf(c)) / DAY)}">${face(c.id)}</u>`).join('')}</span>${icon('moon')}</div><div class="tonight"><button class="scout${g.omen ? ' odd' : ''}" data-do="tonight" title="See what is coming tonight, and who is good against it">${icon('skull')}<b>${isBossNight(g.day) ? `${g.chapter.boss} and ${g.horde().total - 1}` : g.horde().total}</b><span>${g.omen ? OMENS[g.omen].name : `from the ${g.sides[0].map(s => EDGE[s]).join(' and ')}`}</span><i>▶</i></button>${g.canSleep ? ui.risk && ui.risk !== 'Safe' ? `<button class="risk ${ui.risk.toLowerCase()}${ui.why ? ' on' : ''}" data-do="why" title="Why?">${ui.risk}<i>?</i></button>` : `<span class="risk ${ui.risk?.toLowerCase() ?? ''}" title="How tonight would go if it started now">${ui.risk ?? 'Checking…'}</span>` : ''}</div>${ui.why && g.canSleep ? `<p class="reason">${whyText(g, ui.why)}</p>` : ''}`);
-    next = `${busy}${wait ? `<button class="go" data-do="pass">${icon('clock')} Let time pass</button>` : ''}${g.canSleep ? `<button class="go dusk" data-do="night">${icon('moon')} Start night</button>` : ''}`;
+    next = `${busy}${wait ? `<button class="go" data-do="pass">${icon('clock')}<span>Let time pass<small>Until somebody is free</small></span></button>` : ''}${g.canSleep ? `<button class="go dusk" data-do="night">${icon('moon')}<span>Start night${g.free.length && g.hoursLeft > 0.4 ? `<small>${g.free.length} ${g.free.length > 1 ? 'people' : 'person'} still free</small>` : ''}</span></button>` : ''}`;
   }
-  put('corner', `${g.dark ? '' : `<button data-do="weapons" title="Weapons">${icon('gun')}</button>`}${g.dark ? `<button data-do="hold" class="${ui.paused ? 'on' : ''}" title="Pause">${ui.paused ? '▶' : '❚❚'}</button>${[1, 2, 4].filter(n => n === ui.speed).map(n => `<button data-speed="${n === 4 ? 1 : n * 2}" title="Speed">${n}×</button>`).join('')}` : ''}<button data-do="menu" title="Menu">${icon('menu')}</button>`);
+  put('corner', `${g.dark ? '' : `<button data-do="weapons" title="Weapons">${icon('gun')}<small>Weapons</small></button>`}${g.dark ? `<button data-do="hold" class="${ui.paused ? 'on' : ''}" title="Pause">${ui.paused ? '▶' : '❚❚'}</button>${[1, 2, 4].filter(n => n === ui.speed).map(n => `<button data-speed="${n === 4 ? 1 : n * 2}" title="Speed">${n}×</button>`).join('')}` : ''}<button data-do="menu" title="Menu">${icon('menu')}<small>Menu</small></button>`);
   const goal = g.dark || ui.page ? '' : goalHtml(g); $('goal').hidden = !goal || !!ui.tab; put('goal', goal);
   const open = g.missions.filter(m => !m.total).length;
   const can = g.dark ? g.guard.filter(c => c.level >= POWER_LEVEL) : [], ready = can.filter(c => g.ready(c)).length;
-  put('bl', g.dark ? can.length ? `<button class="big fire${ready ? ' some' : ''}" data-do="power" title="Use the next power that is ready">${icon('star')}<small>Power</small>${ready ? `<em>${ready}</em>` : ''}</button>` : '' : `<button class="big${ui.tab ? ' on' : ''}" data-do="build" title="Build (B)">${icon('hammer')}</button>${ui.tab || ui.page ? '' : `<button class="plan" data-do="edit" title="Edit the whole base (E)">${icon('plan')}<small>Edit</small></button>`}`);
+  put('bl', g.dark ? can.length ? `<button class="big fire${ready ? ' some' : ''}" data-do="power" title="Use the next power that is ready">${icon('star')}<small>Power</small>${ready ? `<em>${ready}</em>` : ''}</button>` : '' : `<button class="big${ui.tab ? ' on' : ''}" data-do="build" title="Build (B)">${icon('hammer')}<small>Build</small></button>${ui.tab || ui.page ? '' : `<button class="plan" data-do="edit" title="Edit the whole base (E)">${icon('plan')}<small>Edit</small></button>`}`);
   put('br', g.dark ? `<div class="throw">${TOSS_KEYS.filter(k => g.tosses[k]).map(k => `<button class="${ui.toss === k ? 'on' : ''}" data-toss="${k}" title="${TOSSES[k].hint}"${g.waits[k] > 0 ? ' disabled' : ''}>${icon(k)}<small>${g.waits[k] > 0 ? `${Math.ceil(g.waits[k])}s` : `${g.tosses[k]}/10`}</small></button>`).join('')}</div>${g.wave < WAVES.length ? '<button class="go" data-do="call">Call wave</button>' : ''}<button class="auto${g.auto ? ' yes' : ''}" data-do="auto" role="switch" aria-checked="${g.auto}" title="Auto play moves people and uses powers for you (T)">Auto<i></i></button>`
-    : `<div class="next${ui.picked || ui.wild || ui.who ? ' shy' : ''}">${ui.tab || ui.tool || ui.moving ? '' : next}</div><button class="big" data-do="missions" title="Missions (V)">${icon('list')}${open ? `<em>${open}</em>` : ''}</button>`);
+    : `<div class="next${ui.picked || ui.wild || ui.who ? ' shy' : ''}">${ui.tab || ui.tool || ui.moving ? '' : next}</div><button class="big" data-do="missions" title="Missions (V)">${icon('list')}<small>Missions</small>${open ? `<em>${open}</em>` : ''}</button>`);
   $('crew').hidden = !!ui.tab || ui.moving || !!ui.tool; put('crew', cardsHtml(g, ui)); $('crew').classList.toggle('many', g.crew.length > 8); $('crew').classList.toggle('long', $('crew').scrollWidth > $('crew').clientWidth + 1);
   const panel = panelHtml(g, ui); $('panel').hidden = !panel; $('panel').className = ui.tab && !ui.tool && !ui.moving ? 'wide' : ''; put('panel', panel);
   const h = ui.hover, tip = $('tip'); tip.hidden = !h || h === ui.picked || !!ui.tool || !!ui.tab || ui.moving;
@@ -221,10 +203,10 @@ export function below() { const m = $('modal'); m.classList.toggle('more', m.scr
 const MORE = '<p class="below">More below ▼</p>';
 const board = (title: string, body: string, close = true, cls = '') => `<div class="board ${cls}"><h2>${title}</h2>${close ? closer : ''}<div class="scroll">${body}</div></div>`;
 const TIPS = (): [string, string, string][] => [
-  [face('marlow'), 'By day', 'People build and go on missions. The clock waits while anybody is free.'],
+  [face('marlow'), 'By day', 'Follow the card on the right. The clock waits while anybody is free, so take your time.'],
   [icon('people'), 'Your team', 'Eight are in the base. The rest heal and boost them. Tap the people count to swap.'],
   [housePic('shelter', 2), 'Edit', 'Move the whole base around for free. Nothing changes until you save.'],
-  [icon('wood'), 'Supplies', 'Clear trees and rocks for supplies and space. Gold finishes any job at once.'],
+  [icon('wood'), 'Supplies', 'Tap your supplies to see what each is for and where to get more. Gold finishes a job at once.'],
   [icon('food'), 'Food and ammo', 'Everyone eats in the morning, and uses ammo at night.'],
   [housePic('tower', 2), 'At night', 'Leave it on auto, or drag a face to a roof to move them. Drop it on the ground to aim there.'],
   [housePic('juke', 1), 'Traps', 'A jukebox draws zombies. Put it inside a gap in the fence, and fill the gap with traps.'],
@@ -241,6 +223,8 @@ const flick = (pic: string, name: string, does: string, on: boolean) => `<button
 export const pauseHtml = (g: Game, on: { sound: boolean; music: boolean }) => board('Paused', `<div class="menu"><div class="quick"><button class="go" data-do="close">Keep playing</button>${flick('sound', 'Sound', 'sound', on.sound)}${flick('music', 'Music', 'music', on.music)}</div>
 <div class="set"><h3>${g.dark ? 'Nights' : 'How rough are the nights?'}</h3>${g.dark ? `<p class="note"><b>${MOODS[g.mood].name}.</b> You can change that, copy a backup or start a new base in the morning.</p>` : moods(g.mood)}${perksHtml(g)}</div></div>
 <div class="extras">${tile('list', 'How to play', 'data-do="help"')}${g.dark ? '' : `${tile('save', 'Copy backup', 'data-do="backup"')}${tile('load', 'Restore backup', 'data-do="restore"')}${tile('fresh', 'New base', 'data-do="new"')}`}</div>`, true, 'broad');
+/** What each supply is for, and where more comes from. */
+export const suppliesHtml = (g: Game) => board('Supplies', `<div class="stores">${ITEM_KEYS.map(k => { const need = k === 'food' ? g.appetite : k === 'ammo' ? g.needsAmmo : 0, low = need > g.stash[k]; return `<div class="parch"><span>${icon(k)}</span><h3>${ITEMS[k].name} <b class="${low ? 'bad' : ''}">${g.stash[k]}${need ? `/${g.storage}` : ''}</b></h3><p>${need ? `You need ${need} ${k === 'food' ? 'every morning' : 'tonight'}.` : SOURCES[k].use}</p><p><b>Get more:</b> ${SOURCES[k].get}</p></div>`; }).join('')}<div class="end"><button class="go" data-do="missions">See missions</button></div></div>`, true, 'broad');
 /** The perks you have, as badges. */
 const perksHtml = (g: Game) => { const l = Object.entries(g.perks) as [Perk, number][]; return l.length ? `<h3>Your perks</h3><div class="perks">${l.map(([p, n]) => `<span title="${PERKS[p].hint}">${icon(PERKS[p].icon)}${PERKS[p].name}${n > 1 ? ` <b>×${n}</b>` : ''}</span>`).join('')}</div>` : ''; };
 /** For when the browser will not let the game use the clipboard. */
@@ -358,7 +342,7 @@ export const survivorHtml = (g: Game, c: Survivor) => board('Survivors', personH
 /** Every weapon you have. With `who`, choosing one gives it to them. */
 export function weaponsHtml(g: Game, w: Weapon | null, who: Survivor | null) {
   const list = [...g.weapons].sort((a, b) => CLASS_KEYS.indexOf(MODELS[a.model].cls) - CLASS_KEYS.indexOf(MODELS[b.model].cls) || force(b) - force(a)), sel = w && g.weapons.includes(w) ? w : who ? g.gun(who) : list[0], m = MODELS[sel.model], c = CLASSES[m.cls], own = g.holder(sel), why = g.starProblem(sel);
-  return board(who ? `A weapon for ${PEOPLE[who.id].name}` : 'Weapons', `<div class="armoury"><div class="racks">${CLASS_KEYS.map(t => { const mine = list.filter(o => MODELS[o.model].cls === t); return mine.length ? `<h4>${CLASSES[t].name}s</h4>${mine.map(o => { const h = g.holder(o), k = MODELS[o.model]; return `<button data-weapon="${o.id}" class="r${k.rarity}${o === sel ? ' on' : ''}">${gunPic(o.model)}${stars(o.stars)}<small>${k.name}</small>${h ? `<span>${face(h.id)}</span>` : ''}</button>`; }).join('')}` : ''; }).join('')}</div>
+  return board(who ? `A weapon for ${PEOPLE[who.id].name}` : 'Weapons', `<div class="armoury"><div class="racks">${who ? '' : `<button class="share" data-do="share">${icon('people')} Give the best ones to the best shots</button>`}${CLASS_KEYS.map(t => { const mine = list.filter(o => MODELS[o.model].cls === t); return mine.length ? `<h4>${CLASSES[t].name}s</h4>${mine.map(o => { const h = g.holder(o), k = MODELS[o.model]; return `<button data-weapon="${o.id}" class="r${k.rarity}${o === sel ? ' on' : ''}">${gunPic(o.model)}${stars(o.stars)}<small>${k.name}</small>${h ? `<span>${face(h.id)}</span>` : ''}</button>`; }).join('')}` : ''; }).join('')}</div>
 <div class="parch"><h3 title="${m.text}">${m.name}</h3><p class="was">${RARITY[m.rarity]} ${c.name.toLowerCase()}</p>${gunPic(sel.model)}${stars(sel.stars)}<p class="tale">${c.hint}</p><p class="nums"><span>Damage</span><b>${m.cls === 'flame' ? `${Math.round(punch(sel) / c.every)} a second` : `${Math.round(punch(sel) * 10) / 10}${m.cls === 'shotgun' ? ` × ${PELLETS.n}` : m.cls === 'assault' ? ` × ${BURST.shots}` : ''}`}</b><span>${m.cls === 'assault' ? 'Bursts' : 'Shots'} a minute</span><b>${m.cls === 'flame' ? 'Non-stop' : Math.round(60 / c.every)}</b><span>Range</span><b>${c.range}</b><span>Used by</span><b>${own ? PEOPLE[own.id].name : 'Nobody'}</b></p>
-${who && own !== who ? `<button class="go" data-do="give">Give to ${PEOPLE[who.id].name}</button>` : ''}<button data-do="star"${why ? ` disabled title="${why}"` : ''}>Add a star ${sel.stars < MAX_STARS ? costHtml({ parts: starCost(sel) }, g.stash) : ''}</button>${own ? '' : `<button data-do="dismantle">Take apart for ${scrapValue(sel)}${icon('parts')}</button>`}<p class="note">You have ${g.stash.parts} ${icon('parts')} weapon parts.</p></div></div>`, true, 'broad brown');
+${who && own !== who ? `<button class="go" data-do="give">Give to ${PEOPLE[who.id].name}</button>` : ''}<button data-do="star"${off(why ? `${why}${why.startsWith('Needs') ? `. ${SOURCES.parts.get}` : ''}` : '')}>Add a star ${sel.stars < MAX_STARS ? costHtml({ parts: starCost(sel) }, g.stash) : ''}</button>${own ? '' : `<button data-do="dismantle">Take apart for ${scrapValue(sel)}${icon('parts')}</button>`}<p class="note">You have ${g.stash.parts} ${icon('parts')} weapon parts.</p></div></div>`, true, 'broad brown');
 }

@@ -1,5 +1,5 @@
 import {
-  ARRIVE, BUILDINGS, BURST_RANGE, CARDS, CHAPTERS, CHECKPOINT, DAY, FIX_HOURS, FLOOD, GUNS, HOUR, HOUSE_HOLDS, ITEM_KEYS, JUKE, KEG, LANTERN, LAST_NIGHT, LEAP, LONGEST, MAX_LEVEL, MEND, MINE, MISSIONS, MISSION_KEYS, MOON, MOST_TOSSES, NEXT, PERK_KEYS, PERK_MOST, PLATED_TAKES, PLOT, READY, RARITY,
+  ARRIVE, BUILDINGS, BURST_RANGE, CARDS, CHAPTERS, CHECKPOINT, DAY, FIX_HOURS, FLOOD, GUNS, HOUR, HOUSE_HOLDS, ITEMS, ITEM_KEYS, JUKE, KEG, LANTERN, LAST_NIGHT, LEAP, LONGEST, MAX_LEVEL, MEND, MINE, MISSIONS, MISSION_KEYS, MOON, MOST_TOSSES, NEXT, PERK_KEYS, PERK_MOST, PLATED_TAKES, PLOT, READY, RARITY,
   SIZE, SKIES, SNARE, SPIKES, SPIT_RANGE, START, STAY_HOME, SUITS, SWARM, TIPS, TOSSES, TRENCH, WAVES, WEAK, WILD, WILD_KINDS, RUSH, ZKINDS, ZOMBIES,
   buildHours, cardSize, chanceOf, chapterOf, checkpointFor, firstLevel, isBossNight, isDecor, isFlat, isGun, isLine, isQuick, isSupply, isTripDay, lanternGold, makes, maxHp, omenOf, power, pressure, rankNeeds, storeHolds, topLevel, unlocksAt, upgradeCost,
   waveMix, waveSides, waveSize, zombieHp, zombieHurt, DIG, JAM, RATTLE, SCOUTS, SCOUT_KEYS, SCOUT_TWO, SWEEPS, scoutShare, HURT, HURT_LESS, nursing, sickBeds } from './data.ts';
@@ -260,6 +260,8 @@ export class Game {
   limit(k: Kind) { return BUILDINGS[k].limit[this.hq - 1]; }
   /** The tree or rock on this tile. */
   wildAt(x: number, y: number) { return x >= 0 && y >= 0 && x < SIZE && y < SIZE ? this.overgrown[y * SIZE + x] : null; }
+  /** What is missing to pay for something, in words, or null if nothing is. */
+  missing(c: Bag) { const l = ITEM_KEYS.filter(k => this.stash[k] < (c[k] ?? 0)); return l.length ? `Needs ${listing(l.map(k => `${c[k]! - this.stash[k]} more ${ITEMS[k].name.toLowerCase()}`))}` : null; }
   affordable(c: Bag) { return ITEM_KEYS.every(k => this.stash[k] >= (c[k] ?? 0)); }
   /** Zombies cannot walk through this tile. */
   solid = (x: number, y: number) => { const b = this.at(x, y); return !!b && b.hp > 0 && !isFlat(b.kind); };
@@ -302,7 +304,7 @@ export class Game {
     const n = this.limit(kind);
     if (!n) return `Needs main house ${firstLevel(kind)}`;
     if (this.count(kind) >= n) return n < BUILDINGS[kind].limit[MAX_LEVEL - 1] ? 'Upgrade the main house to build more' : 'You have them all';
-    return this.affordable(BUILDINGS[kind].cost) ? null : 'Not enough yet';
+    return this.missing(BUILDINGS[kind].cost);
   }
   /** Puts something up. Anything big needs somebody to build it. */
   build(kind: Kind, x: number, y: number, by: Survivor | null = null): Building | null {
@@ -381,7 +383,7 @@ export class Game {
     if (this.dark) return 'Wait for the morning';
     if (b.hp <= 0) return 'Rebuild it first';
     if (b.kind !== 'core' && b.level >= this.hq) return `Needs main house ${b.level + 1}`;
-    return this.affordable(upgradeCost(b.kind, b.level)) ? null : 'Not enough yet';
+    return this.missing(upgradeCost(b.kind, b.level));
   }
   /** Fences and traps go up at once. Anything else needs somebody to do it. */
   upgrade(b: Building, by: Survivor | null = null) {
@@ -397,6 +399,16 @@ export class Game {
     if (why) return this.refuse(why);
     this.begin(b, 'fix', by);
     return true;
+  }
+  /** Sets every free person to mending, the best builders first. */
+  mendAll() { let n = 0; for (const c of this.free.sort((a, b) => this.craft(b) - this.craft(a))) { const b = this.buildings.find(b => b.hp <= 0 && !b.doing); if (b && this.fix(b, c)) n++; } if (n) this.toast(n > 1 ? `${n} people are rebuilding` : 'The rebuilding has started'); return n; }
+  /** Everyone who has the experience goes up a level. */
+  levelAll() { const l = this.everyone.filter(c => this.canLevel(c)); for (const c of l) this.levelUp(c); if (l.length) this.toast(`${listing(l.map(c => PEOPLE[c.id].name))} levelled up`); return l.length; }
+  /** Gives the strongest weapons to the best shots, and to the people in the base before the ones resting. */
+  shareGuns() {
+    const best = [...this.weapons].sort((a, b) => force(b) - force(a)), was = this.everyone.map(c => c.gun).join(), by = (l: Survivor[]) => [...l].sort((a, b) => this.stat(b, 'weapons') - this.stat(a, 'weapons') || b.level - a.level);
+    [...by(this.crew), ...by(this.resting)].forEach((c, i) => { c.gun = best[i].id; });
+    return this.everyone.map(c => c.gun).join() !== was;
   }
   /** The ones an upgrade of this group is for: those at its lowest level. */
   weakest(list: Building[]) { const low = Math.min(...list.map(b => b.level)); return list.filter(b => b.level === low); }
@@ -618,7 +630,7 @@ export class Game {
   holder(w: Weapon) { return this.everyone.find(c => c.gun === w.id) ?? null; }
   /** Gives somebody a weapon. Whoever had it takes theirs in return. */
   arm(c: Survivor, w: Weapon) { const o = this.holder(w); if (o) o.gun = c.gun; c.gun = w.id; this.events.push({ t: 'build' }); }
-  starProblem(w: Weapon): string | null { return w.stars >= MAX_STARS ? 'Five stars already' : this.stash.parts < starCost(w) ? 'Not enough weapon parts' : null; }
+  starProblem(w: Weapon): string | null { return w.stars >= MAX_STARS ? 'Five stars already' : this.stash.parts < starCost(w) ? `Needs ${starCost(w) - this.stash.parts} more weapon parts` : null; }
   star(w: Weapon) { const why = this.starProblem(w); if (why) return this.refuse(why); this.stash.parts -= starCost(w); w.stars++; this.events.push({ t: 'heal' }); return true; }
   dismantle(w: Weapon) {
     if (this.holder(w)) return this.refuse('Somebody is using that one');

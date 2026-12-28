@@ -13,8 +13,9 @@ import { dress } from './textures.ts';
 import { View } from './view/view.ts';
 import type { BuildCursor } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
-import { backupHtml, banner, below, clearHtml, doorHtml, drawEdit, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, survivorHtml, teamHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
+import { backupHtml, banner, below, clearHtml, doorHtml, drawEdit, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, suppliesHtml, survivorHtml, teamHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
 import type { Work } from './hud.ts';
+import { nextStep } from './sim/next.ts';
 
 const KEY = 'scrapline.city', STEP = 1 / 60;
 const canvas = document.getElementById('view') as HTMLCanvasElement, held = document.getElementById('held')!;
@@ -22,7 +23,7 @@ const view = new View(canvas);
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
 /** Every page that can cover the base. */
-type Page = { at: 'title' | 'pause' | 'missions' | 'tonight' } | { at: 'guide'; back: Page | null } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor; back?: 'tonight' | 'team' } | { at: 'team'; sel: Survivor | null } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
+type Page = { at: 'title' | 'pause' | 'missions' | 'tonight' | 'supplies' } | { at: 'guide'; back: Page | null } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor; back?: 'tonight' | 'team' } | { at: 'team'; sel: Survivor | null } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
 let game = new Game(Date.now() % 1e9);
 let page: Page | null = { at: 'title' };
 let tab: Tab | null = null, tool: Kind | null = null, picked: Building | null = null, toss: Toss | null = null;
@@ -56,7 +57,9 @@ const store = () => {
   try { localStorage.setItem(KEY, JSON.stringify(game.save())); } catch { if (!warned) { warned = true; toast('Your game could not be saved here. Open the menu and use Copy backup to keep it safe.', true); } }
 };
 
-function idle() { tab = tool = moving = picked = who = toss = wild = null; row = []; }
+/** What the hint card is pointing at in the build menu. */
+let point: Kind | null = null;
+function idle() { point = null; tab = tool = moving = picked = who = toss = wild = null; row = []; }
 /** Running as the website, and on an iPhone or iPad that has not installed it yet. */
 const site = !!document.querySelector('link[rel=manifest]'), installable = site && /iPhone|iPad/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone;
 function show(p: Page | null) { page = p; keys.clear(); press = null; }
@@ -101,6 +104,19 @@ function firePower() {
 /** Opens the page for choosing who does a job, with the best person already picked. */
 function hire(work: Work) { const best = handy(); show({ at: 'work', work, who: best }); if (!best) toast('Everyone is busy', true); }
 
+/** Goes straight to whatever the hint card is about. */
+function step() {
+  const go = nextStep(game)?.go; if (!go) return;
+  idle();
+  const see = (x: number, y: number) => Object.assign(view.focus, { x, y, zoom: Math.min(1.15, view.focus.zoom) });
+  if (go.to === 'build') { tab = BUILDINGS[go.kind].tab ?? null; point = go.kind; requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.item.point')?.scrollIntoView({ inline: 'center', block: 'nearest' }))); }
+  if (go.to === 'missions') show({ at: 'missions' });
+  if (go.to === 'wild') { wild = go.w; see(go.w.x, go.w.y); }
+  if (go.to === 'house') { select(go.b); const c = game.center(go.b); see(c.x, c.y); }
+  if (go.to === 'level') { game.levelAll(); store(); }
+  if (go.to === 'mend') { game.mendAll(); store(); }
+  if (go.to === 'night') { if (game.canSleep) act('night'); else game.passing = true; }
+}
 function endEdit() { edit = null; carry = null; stowing = false; grip = null; idle(); }
 /** The buttons of the edit mode. */
 function actEdit(what: string) {
@@ -129,6 +145,9 @@ function act(what: string) {
     if (found) p.found = found; else document.getElementById('wrong')!.textContent = 'That is not a whole Scrapline backup. Nothing has changed. Copy all of it and try again.';
   }
   if (what === 'swapin' && p?.at === 'restore' && p.found) { begin(Game.load(p.found)); store(); toast('Backup restored'); }
+  if (what === 'step') step();
+  if (what === 'supplies' && !game.dark) { idle(); show({ at: 'supplies' }); }
+  if (what === 'share' && p?.at === 'weapons') { toast(game.shareGuns() ? 'Your best shots have your best weapons' : 'They already have the best ones'); play('build'); store(); }
   if (what === 'power') firePower();
   if (what === 'why') asked = !asked;
   if (what === 'busy') { if (game.busying) game.rest(); else game.keepBusy(); }
@@ -155,7 +174,7 @@ function act(what: string) {
   if (what === 'hold') paused = !paused;
   if (what === 'call') game.callWave();
   if (what === 'auto') { game.auto = !game.auto; for (const c of game.crew) c.told = false; }
-  if (what === 'night' && game.canSleep) { store(); idle(); paused = false; game.startNight(); home(Math.max(1.3, view.focus.zoom)); }
+  if (what === 'night' && game.canSleep) { store(); idle(); paused = false; if (game.day === 1 && game.auto) toast('Auto is on, so your people fight by themselves. Just watch.'); game.startNight(); home(Math.max(1.3, view.focus.zoom)); }
   if (what === 'build' && !game.dark) { const on = tab; idle(); if (!on) tab = 'Housing'; }
   if (what === 'missions' && !game.dark) { idle(); show({ at: 'missions' }); }
   if (what === 'weapons' && !game.dark) { idle(); show({ at: 'weapons', w: null, who: null }); }
@@ -499,6 +518,7 @@ function pages(): [string, string] | null {
   if (game.door.length) return [doorHtml(game), ''];
   if (!p) return null;
   if (p.at === 'tonight') return [tonightHtml(game), ''];
+  if (p.at === 'supplies') return [suppliesHtml(game), ''];
   if (p.at === 'team') return [teamHtml(game, p.sel), ''];
   if (p.at === 'missions') return [missionsHtml(game), ''];
   if (p.at === 'mission') return [missionHtml(game, p.m, p.who), ''];
@@ -544,7 +564,7 @@ function frame(now: number) {
     : at && kind ? { spots: [{ x: at.x, y: at.y, kind, level: 1 }], moving: [], ok: game.fits(kind, at.x, at.y) } : null), null, plan ? [] : row, who, toss && q ? { what: toss, x: q.x, y: q.y } : null);
   if (!front) {
     const c = cellAt(mouse.x, mouse.y), over = document.querySelector('#view:hover') && !cover && !press && matchMedia('(hover:hover)').matches ? game.at(c.x, c.y) : null;
-    drawHud(game, { tab, tool, moving: !!moving, who, picked, wild, touch, row, hover: over, speed, paused, toss, risk: ahead?.job?.risk ?? null, why: asked ? ahead?.job?.why ?? null : null, mx: mouse.x, my: mouse.y, page: !!cover });
+    drawHud(game, { tab, point, tool, moving: !!moving, who, picked, wild, touch, row, hover: over, speed, paused, toss, risk: ahead?.job?.risk ?? null, why: asked ? ahead?.job?.why ?? null : null, mx: mouse.x, my: mouse.y, page: !!cover });
     drawEdit(edit, { row, held: carry, stowing });
   }
   requestAnimationFrame(frame);
