@@ -98,6 +98,13 @@ export class View {
   private shells = new Map<number, THREE.Mesh>();
   /** Flamethrowers that are firing, which pour out fire every frame. */
   private jets = new Map<string, { x: number; h: number; y: number; aim: number; far: number; big: number; left: number }>();
+  /** Bullets, pellets and globs in the air, each drawn as a thing of its own. */
+  private slugs: Slug[] = [];
+  private bullets: THREE.InstancedMesh;
+  private balls: THREE.InstancedMesh;
+  /** A dark edge, so they show up on pale ground. */
+  private bulletRims: THREE.InstancedMesh;
+  private ballRims: THREE.InstancedMesh;
   private scars: { m: THREE.Mesh; t: number }[] = [];
   private crew = new Map<Who, Actor>();
   private pads: THREE.Mesh[] = [];
@@ -153,6 +160,11 @@ export class View {
     };
     this.bits = inst(new THREE.IcosahedronGeometry(0.62, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, emissive: 0xffffff, emissiveIntensity: 0.06 }), MAX_BITS);
     const glow = this.soft = glowTexture(), shine = (n: number) => { const i = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), n); i.renderOrder = 6; return i; };
+    // A bullet has a flat back and a pointed nose, and lies along x.
+    const solid = () => new THREE.MeshBasicMaterial({ fog: false }), rim = (m: THREE.InstancedMesh) => inst(m.geometry, new THREE.MeshBasicMaterial({ color: 0x1c1428, side: THREE.BackSide, fog: false }), 300);
+    this.bullets = inst(new THREE.LatheGeometry([[0, -0.5], [0.42, -0.5], [0.5, -0.42], [0.5, 0.05], [0.36, 0.32], [0, 0.5]].map(([x, y]) => new THREE.Vector2(x, y)), 8).rotateZ(-Math.PI / 2), solid(), 300);
+    this.balls = inst(new THREE.SphereGeometry(0.5, 8, 6), solid(), 300);
+    this.bulletRims = rim(this.bullets); this.ballRims = rim(this.balls);
     this.sparks = shine(720); this.tracers = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 700);
     this.bars = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), MAX_BARS);
     this.bars.renderOrder = 9;
@@ -376,6 +388,11 @@ export class View {
   private bullet(x: number, h: number, y: number, x1: number, h1: number, y1: number, speed: number, long: number, w: number, c: number, wait = 0) {
     this.rounds.push({ x, h, y, x1, h1, y1, t: -wait, time: Math.max(0.03, Math.hypot(x1 - x, y1 - y) / speed), long, w, c });
   }
+  /** A bullet you can follow with your eye. The hit shows when it gets there. */
+  private slug(x: number, h: number, y: number, x1: number, h1: number, y1: number, look: keyof typeof SLUGS) {
+    const k = SLUGS[look], speed = k.speed * (0.92 + Math.random() * 0.16);
+    if (this.slugs.length < 280) this.slugs.push({ x, h, y, x1, h1, y1, t: 0, time: Math.max(0.05, Math.hypot(x1 - x, y1 - y) / speed), k });
+  }
   /** A soft glowing puff that drifts and swells: fire, exhaust and muzzle blast. */
   private puff(x: number, h: number, y: number, vx: number, vh: number, vy: number, life: number, from: number, to: number, c: number, c1 = c) {
     if (this.puffs.length < 420) this.puffs.push({ x, h, y, vx, vh, vy, life, max: life, from, to, c, c1 });
@@ -395,9 +412,10 @@ export class View {
         for (let i = 1; i <= 5; i++) { const k = i / 5, j = i < 5 ? 0.25 : 0; const x = e.x0 + (e.x1 - e.x0) * k + (Math.random() - 0.5) * j, y = e.y0 + (e.y1 - e.y0) * k + (Math.random() - 0.5) * j; p.push(px, (from || 2.6) - (i - 1) * 0.35, py, x, (from || 2.6) - i * 0.35, y); px = x; py = y; }
       } else p.push(who ? who.x : e.x0, from || (look === 'heavy' ? 2.6 : 0.9), who ? who.y : e.y0, e.x1, 0.7, e.y1);
       if (look === 'fire') { const k = Math.random(); this.burst(e.x0 + (e.x1 - e.x0) * k, 0.7, e.y0 + (e.y1 - e.y0) * k, 4, Math.random() < 0.5 ? 0xff7a2a : 0xffc23a, 1.6); }
-      if (look === 'spit') this.burst(e.x1, 0.8, e.y1, 5, 0xb8f04a, 2);
-      this.shots.push({ life: 0.16, max: 0.16, w: 0.075, p, c });
-      if (look === 'spit') return;
+      if (look === 'spit') { this.slug(p[0], p[1], p[2], e.x1, 0.7, e.y1, 'spit'); return; }
+      if (look === 'heavy') this.slug(p[0], p[1], p[2], e.x1, 0.7, e.y1, 'heavy');
+      if (look === 'arc') this.shots.push({ life: 0.16, max: 0.16, w: 0.075, p, c });
+      if (look === 'fire') for (let i = 0; i < 5; i++) { const life = 0.25 + i * 0.03; this.puff(p[0], p[1], p[2], (e.x1 - p[0]) / life, (0.7 - p[1]) / life, (e.y1 - p[2]) / life, life, 0.3, 0.9, 0xffa028, 0xb02a08); }
       this.flares.push({ life: 0.09, x: p[0] + (e.x1 - p[0]) * 0.05, h: p[1], y: p[2] + (e.y1 - p[2]) * 0.05, s: look === 'heavy' ? 2.4 : 1.3, c: look === 'arc' ? 0x8fd8ff : 0xffc860 }, { life: 0.07, x: e.x1, h: 0.75, y: e.y1, s: 0.8, c: look === 'arc' ? 0x8fd8ff : 0xffe0a0 });
       this.light(e.x0, e.y0, look === 'arc' ? 0x8fd8ff : 0xffd27a, 14); return;
     }
@@ -407,14 +425,14 @@ export class View {
     if (who) who.kick = KICK[look];
     const flash = (s: number, c: number, life = 0.07) => this.flares.push({ life, x, h, y, s, c }), hit = (x: number, y: number, s: number, c: number) => this.flares.push({ life: 0.08, x, h: 0.75, y, s, c });
     if (look === 'pistol') {
-      flash(1.1, 0xffe08a, 0.06); this.bullet(x, h, y, e.x1, 0.7, e.y1, 42, 0.5, 0.075, 0xfff0b0); hit(e.x1, e.y1, 0.6, 0xffe0a0); this.eject(x - cx * 0.5, h, y - cy * 0.5, aim, 0xe8b83a, 0.05); this.light(x, y, 0xffd27a, 8);
+      flash(1.1, 0xffe08a, 0.06); this.slug(x, h, y, e.x1, 0.7, e.y1, 'pistol'); this.eject(x - cx * 0.5, h, y - cy * 0.5, aim, 0xe8b83a, 0.05); this.light(x, y, 0xffd27a, 8);
     } else if (look === 'assault' || look === 'turret') {
       const s = (Math.random() - 0.5) * 0.35; flash(1 + Math.random() * 0.9, 0xffb040, 0.05); this.puff(x, h, y, cx * 2, 0.4, cy * 2, 0.12, 0.35, 0.7, 0xff9a30, 0x803010);
-      this.bullet(x, h, y, e.x1 - cy * s, 0.7, e.y1 + cx * s, 46, 1.3, 0.06, 0xffa03a); hit(e.x1, e.y1, 0.6, 0xffc070); if (who) this.eject(x - cx * 0.7, h, y - cy * 0.7, aim, 0xe8b83a, 0.055); this.light(x, y, 0xffb050, 11);
+      this.slug(x, h, y, e.x1 - cy * s, 0.7, e.y1 + cx * s, look); if (who) this.eject(x - cx * 0.7, h, y - cy * 0.7, aim, 0xe8b83a, 0.055); this.light(x, y, 0xffb050, 11);
     } else if (look === 'shotgun') {
       flash(3, 0xffd070, 0.09); this.light(x, y, 0xffc060, 26);
       for (let i = 0; i < 9; i++) { const a = aim + (Math.random() - 0.5) * 0.9, v = 3 + Math.random() * 5; this.puff(x, h, y, Math.cos(a) * v, 0.3, Math.sin(a) * v, 0.16 + Math.random() * 0.1, 0.4, 1, 0xffc060, 0x702808); }
-      for (const [ex, ey] of e.ends ?? []) this.bullet(x, h, y, ex, 0.55, ey, 34, 0.45, 0.055, 0xffe8b0);
+      for (const [ex, ey] of e.ends ?? []) this.slug(x, h, y, ex, 0.55, ey, 'shotgun');
       for (let i = 0; i < 3; i++) this.smoke(x + cx * i * 0.15, h, y + cy * i * 0.15, 0xe8e0dc, 0.06 + Math.random() * 0.08);
       for (const d of [0, 0.12]) this.eject(x - cx * (0.8 + d), h, y - cy * (0.8 + d), aim, 0xd83a2e, 0.085);
     } else if (look === 'sniper') {
@@ -615,9 +633,21 @@ export class View {
       Q.setFromUnitVectors(V.set(1, 0, 0), S.set((s.x1 - s.x) / far, (s.h1 - s.h) / far, (s.y1 - s.y) / far));
       this.tracers.setMatrixAt(n, M.compose(V.set(s.x + (s.x1 - s.x) * m, s.h + (s.h1 - s.h) * m, s.y + (s.y1 - s.y) * m), Q, S.set(long, s.w, s.w))); this.tracers.setColorAt(n++, COL.setHex(s.c));
     }
+    let b = 0, r = 0;
+    this.slugs = this.slugs.filter(s => {
+      if ((s.t += dt) < s.time) return true;
+      this.flares.push({ life: 0.08, x: s.x1, h: s.h1, y: s.y1, s: s.k.hit, c: s.k.glow }); if (s.k.lob) this.burst(s.x1, 0.8, s.y1, 6, s.k.c, 2); return false;
+    });
+    for (const s of this.slugs) {
+      const k = s.t / s.time, dx = s.x1 - s.x, dy = s.y1 - s.y, dh = s.h1 - s.h, x = s.x + dx * k, y = s.y + dy * k, h = s.h + dh * k + Math.sin(k * Math.PI) * s.k.lob, far = Math.hypot(dx, dh, dy) || 0.01;
+      Q.setFromUnitVectors(V.set(1, 0, 0), S.set(dx / far, dh / far, dy / far));
+      const { long, w, c, round } = s.k, i = round ? r++ : b++;
+      this.put(round ? this.balls : this.bullets, i, x, h, y, long, w, w, c, Q); this.put(round ? this.ballRims : this.bulletRims, i, x, h, y, long + 0.075, w + 0.075, w + 0.075, 0xffffff, Q);
+    }
+    this.done(this.bullets, b); this.done(this.balls, r); this.done(this.bulletRims, b); this.done(this.ballRims, r);
     Q.identity(); this.done(this.tracers, n);
     this.flares = this.flares.filter(l => (l.life -= dt) > 0);
-    for (const l of this.flares) { if (f > 180) break; const s = l.s * (0.7 + Math.min(0.5, l.life * 3)); this.put(this.sparks, f++, l.x, l.h, l.y, s, s, 1, l.c, this.camera.quaternion); }
+    for (const l of this.flares) { if (f > 430) break; const s = l.s * (0.7 + Math.min(0.5, l.life * 3)); this.put(this.sparks, f++, l.x, l.h, l.y, s, s, 1, l.c, this.camera.quaternion); }
     this.puffs = this.puffs.filter(p => (p.life -= dt) > 0);
     for (const p of this.puffs) {
       p.x += p.vx * dt; p.h = Math.max(0.15, p.h + p.vh * dt); p.y += p.vy * dt;
@@ -765,4 +795,15 @@ export class View {
 const SCAR = new THREE.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2), RIGHT = new THREE.Vector3(1, 0, 0), COL2 = new THREE.Color();
 /** How far the end of each barrel is from the shoulder, and how hard it kicks. */
 const MUZZLE: Record<string, number> = { pistol: 0.78, assault: 1.12, shotgun: 1.02, sniper: 1.4, flame: 1.18, rocket: 1.15 }, KICK: Record<string, number> = { pistol: 0.35, assault: 0.3, shotgun: 1, sniper: 1, flame: 0.12, rocket: 0.8 };
+interface Shot { speed: number; long: number; w: number; c: number; /** The flash where it lands, and how big. */ glow: number; hit: number; lob: number; round?: boolean }
+interface Slug { x: number; h: number; y: number; x1: number; h1: number; y1: number; t: number; time: number; k: Shot }
+/** What comes out of each barrel. A sniper's shot is a line instead. */
+const SLUGS = {
+  pistol: { speed: 15, long: 0.34, w: 0.23, c: 0xfff6d8, glow: 0xffe0a0, hit: 0.7, lob: 0 },
+  assault: { speed: 18, long: 0.44, w: 0.16, c: 0xff8a1a, glow: 0xffb060, hit: 0.6, lob: 0 },
+  turret: { speed: 20, long: 0.5, w: 0.22, c: 0xcfe0f4, glow: 0xffd090, hit: 0.8, lob: 0 },
+  shotgun: { speed: 19, long: 0.17, w: 0.17, c: 0xff5a3a, glow: 0xffa060, hit: 0.5, lob: 0, round: true },
+  heavy: { speed: 24, long: 0.7, w: 0.32, c: 0xffd23a, glow: 0xffe0a0, hit: 1.6, lob: 0 },
+  spit: { speed: 9, long: 0.34, w: 0.34, c: 0xb8f04a, glow: 0xb8f04a, hit: 0.7, lob: 0.9, round: true },
+} satisfies Record<string, Shot>;
 const BOOM = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
