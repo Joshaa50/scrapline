@@ -59,7 +59,7 @@ test('gold finishes a job at once, without using up the day', () => {
 });
 test('a base saved when days were longer still opens', () => { const g = fresh(2), s = g.save() as unknown as Record<string, unknown>; s.v = 5; s.hour = 6; delete s.wild; delete (s.stash as Record<string, unknown>).gold; const h = Game.load(s as never); assert.equal(h.hour, 3); assert.ok(h.wild.length > 20); assert.ok(h.stash.gold >= 0); for (const w of h.wild) assert.equal(h.at(w.x, w.y), null); });
 test('missions: smarter people do better, two are better than one, and the pay arrives', () => {
-  const g = fresh(4), m = g.missions[0]; assert.ok(m); const [a, b] = [...g.crew].sort((x, y) => g.stat(y, 'wits') - g.stat(x, 'wits'));
+  const g = fresh(4), m = g.missions[0]; g.day = 2; assert.ok(m); const [a, b] = [...g.crew].sort((x, y) => g.stat(y, 'wits') - g.stat(x, 'wits'));
   assert.ok(g.chance(m, [a]) >= g.chance(m, [b])); assert.ok(g.chance(m, [a, b]) > g.chance(m, [a]));
   const had = ITEM_KEYS.reduce((n, k) => n + g.stash[k], 0) + g.weapons.length; assert.ok(g.setOff(m, [a, b])); assert.equal(g.setOff(m, [a]), false); run(g, 30);
   assert.equal(g.results.length, 1); assert.ok(a.xp > 0); assert.equal(a.job, null); assert.ok(ITEM_KEYS.reduce((n, k) => n + g.stash[k], 0) + g.weapons.length + Object.values(g.tosses).reduce((x, y) => x + y) > had);

@@ -250,6 +250,8 @@ export class Game {
   get helped() { const n = this.resting.length; return { fight: 1 + HELP.fight * n, work: 1 + HELP.work * n }; }
   /** How many can be in the base in one day. The bunkhouse is only for resting. */
   get spaces() { return Math.min(TEAM, this.buildings.reduce((a, b) => a + (b.level > 0 && b.kind !== 'bunk' ? BEDS[b.kind] ?? 0 : 0), 0)); }
+  /** Beds there will be once everything being built is finished. */
+  get bedsSoon() { return this.buildings.reduce((a, b) => a + (BEDS[b.kind] ?? 0), 0); }
   get beds() { return this.buildings.reduce((a, b) => a + (b.level > 0 ? BEDS[b.kind] ?? 0 : 0), 0); }
   get cheer() { return 1 + Math.min(0.5, this.buildings.filter(b => isDecor(b.kind)).length * 0.03); }
   get hasRadio() { return this.buildings.some(b => b.kind === 'radio' && this.works(b)); }
@@ -475,7 +477,7 @@ export class Game {
     this.changed();
     if (c) { c.job = null; this.learn(c, 6 + b.level * 3); this.run(c, c.home); }
     this.events.push({ t: 'levelup', ...this.center(b) });
-    if (b.kind === 'core') { const n = unlocksAt(b.level).map(k => BUILDINGS[k].name.toLowerCase()); this.toast(`Main house ${b.level}. You can build more now${n.length ? `, including the ${n.join(' and the ')}` : ''}.`); }
+    if (b.kind === 'core') { const n = unlocksAt(b.level).map(k => BUILDINGS[k].name.toLowerCase()); this.toast(`Main house ${b.level}. You can build more now${n.length ? `, including ${n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0]}` : ''}.`); }
     else this.toast(`${BUILDINGS[b.kind].name} ${was === 'fix' ? 'mended' : was === 'build' ? 'built' : `is level ${b.level}`}`);
     if (b.kind === 'radio' && !this.missions.some(m => m.kind === 'call')) this.call();
   }
@@ -561,7 +563,8 @@ export class Game {
     while (can.length && spare() < most) this.missions.push(this.offer(this.pickBy(can, k => MISSIONS[k].often / (1 + 2 * this.missions.filter(m => m.kind === k).length))));
   }
   private pickBy<T>(list: T[], weight: (t: T) => number): T { let r = this.rng.next() * list.reduce((a, t) => a + weight(t), 0); for (const t of list) if ((r -= weight(t)) <= 0) return t; return list[list.length - 1]; }
-  chance(m: Mission, who: Survivor[]) { return who.length ? chanceOf(m.skulls, who.reduce((a, c) => a + this.stat(c, 'wits') + (c.level - 1) * 0.3, 0), this.perk('maps')) : 0; }
+  /** The first day's missions always work, so nobody starts with bad luck. */
+  chance(m: Mission, who: Survivor[]) { return who.length ? this.day === 1 ? 1 : chanceOf(m.skulls, who.reduce((a, c) => a + this.stat(c, 'wits') + (c.level - 1) * 0.3, 0), this.perk('maps')) : 0; }
   missionHours(m: Mission, who: Survivor[]) { const s = who.length ? who.reduce((a, c) => a + this.stat(c, 'speed'), 0) / who.length : 0; return MISSIONS[m.kind].hours / (1 + 0.06 * s); }
   missionProblem(m: Mission, who: Survivor[]): string | null {
     if (this.dark) return 'Wait for the morning';
@@ -572,6 +575,10 @@ export class Game {
     if (m.kind === 'overnight') return this.guard.length - who.length < STAY_HOME ? `At least ${STAY_HOME} people have to stay for the night` : null;
     return this.missionHours(m, who) > this.hoursLeft + 0.01 ? 'They would not be back before the night' : null;
   }
+  /** The cleverest person free, who is suggested for every mission. */
+  get goer(): Survivor | undefined { return [...this.free].sort((a, b) => this.stat(b, 'wits') - this.stat(a, 'wits'))[0]; }
+  /** Missions somebody could leave for right now. */
+  get openTrips() { const c = this.goer; return c ? this.missions.filter(m => !m.total && !this.missionProblem(m, [c])) : []; }
   setOff(m: Mission, who: Survivor[]) {
     const why = this.missionProblem(m, who);
     if (why) return this.refuse(why);

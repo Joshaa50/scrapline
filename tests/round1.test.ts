@@ -98,7 +98,7 @@ test('each checkpoint offers two perks, once, and the choice is saved', () => {
   g.day = 7; quiet(g); g.core.hp = 1; inside(g).smash(g.core, 5); assert.equal(g.day, 5); assert.equal(g.gift.length, 0, 'not again after losing');
 });
 test('every perk does something', () => {
-  const g = rich(1, 5), c = g.crew[0]; quiet(g); const hits = g.hits(c), craft = g.craft(c), chance = g.chance({ ...g.missions[0], skulls: 4 }, [c]), keg = g.kegReach; for (const p of PERK_KEYS) g.perks[p] = 1;
+  const g = rich(1, 5), c = g.crew[0]; quiet(g); g.day = 2; const hits = g.hits(c), craft = g.craft(c), chance = g.chance({ ...g.missions[0], skulls: 4 }, [c]), keg = g.kegReach; for (const p of PERK_KEYS) g.perks[p] = 1;
   assert.ok(g.hits(c) > hits && g.craft(c) > craft && g.kegReach > keg); assert.ok(g.chance({ ...g.missions[0], skulls: 4 }, [c]) > chance); const hp = g.core.hp; inside(g).smash(g.core, 100); assert.ok(hp - g.core.hp < 100);
   const loot = (gold: number) => { const g = rich(1, 5); g.perks.gold = gold; quiet(g); g.queue = []; const had = g.stash.gold; run(g, 1); return g.stash.gold - had; }; assert.equal(loot(1) - loot(0), 5);
   assert.ok(PERK_KEYS.length >= 8 && PERK_KEYS.length * PERK_MOST > 20);

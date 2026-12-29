@@ -89,9 +89,11 @@ export function toast(text: string, bad = false) {
   const box = $('toasts');
   if (box.lastElementChild?.textContent === text) box.lastElementChild.remove();
   box.append(d);
-  while (box.children.length > 3) box.firstElementChild!.remove();
+  while (box.children.length > (innerHeight < 480 ? 2 : 3)) box.firstElementChild!.remove();
   setTimeout(() => d.remove(), Math.max(bad ? 5000 : 3500, text.length * 75));
 }
+/** Clears old messages, when what they were about is over. */
+export const hush = () => $('toasts').replaceChildren();
 /** Gold, floating up from where it was won. */
 export function gain(n: number, x: number, y: number) {
   const d = document.createElement('div');
@@ -103,7 +105,7 @@ export function gain(n: number, x: number, y: number) {
 export function banner(text: string, cls = '') { const b = $('banner'); b.className = ''; b.textContent = text; void b.offsetWidth; b.className = `go ${cls}`; }
 export function shout(who: Who, x: number, y: number) {
   const d = document.createElement('div');
-  d.textContent = `${POWERS[PEOPLE[who].power].name}!`; d.className = 'shout'; d.style.cssText = `left:${x}px;top:${y}px`;
+  d.textContent = `${POWERS[PEOPLE[who].power].name}!`; d.className = 'shout'; const up = document.querySelectorAll('.shout').length; d.style.cssText = `left:${x}px;top:${y - 24 * (up % 4)}px`;
   $('gains').append(d);
   setTimeout(() => d.remove(), 1500);
 }
@@ -111,7 +113,7 @@ export function shout(who: Who, x: number, y: number) {
 // ---------------------------------------------------------------- a helping hand
 
 /** What to do next. The whole card is a button that goes there. */
-function goalHtml(g: Game) { const o = nextStep(g); return o ? `<button class="aim" data-do="step"><h3>${o.title}<i>▶</i></h3><p>${o.text}</p></button>` : ''; }
+function goalHtml(g: Game) { const o = nextStep(g); return !o ? '' : !o.go ? `<div class="aim"><h3>${o.title}</h3><p>${o.text}</p></div>` : `<button class="aim" data-do="step"><h3>${o.title}<i>▶</i></h3><p>${o.text}</p></button>`; }
 /** Why something cannot be had yet, and where to find what it needs. */
 const whyNot = (g: Game, why: string | null, cost: Bag) => { const k = why?.startsWith('Needs') ? lacks(g, cost) : null; return k ? `${why}. ${SOURCES[k].get}` : why ?? ''; };
 /** A button that cannot be used says why when it is tapped. */
@@ -137,7 +139,7 @@ function panelHtml(g: Game, ui: Ui): string {
   if (ui.touch && ui.moving) return `<div class="hint"><span>Drag to move it.</span>${place}${ui.row.length > 1 ? '<button data-do="turn">Turn</button>' : ''}</div>`;
   if (ui.touch && ui.tool && !isLine(ui.tool)) return `<div class="hint"><b>${BUILDINGS[ui.tool].name}</b>${place}</div>`;
   if (ui.moving) return '<div class="hint">Click to put it down. Press Escape to leave it where it was. A length of fence turns with R.</div>';
-  if (ui.tool) return `<div class="hint"><b>${BUILDINGS[ui.tool].name}</b> ${isLine(ui.tool) ? 'Drag to draw a line.' : 'Tap where it should go.'} ${g.count(ui.tool)} of ${g.limit(ui.tool)} built. <button data-do="cancel">Stop</button></div>`;
+  if (ui.tool) return `<div class="hint"><b>${BUILDINGS[ui.tool].name}</b> ${isLine(ui.tool) && g.limit(ui.tool) - g.count(ui.tool) > 1 ? ui.tool === 'wall' ? 'Drag to draw a line.' : 'Tap where it should go, or drag for a line.' : 'Tap where it should go.'} ${g.count(ui.tool)} of ${g.limit(ui.tool)} built. <button data-do="cancel">Stop</button></div>`;
   if (ui.who && ui.who.job) return '';
   if (ui.who) return `<div class="hint"><span><b>${PEOPLE[ui.who.id].name}:</b> ${g.dark ? 'tap a gold circle to move, or the ground to aim there.' : 'tap a gold circle.'}</span>${g.dark ? '' : `<button data-person="${ui.who.id}">Their page</button>`}</div>`;
   if (ui.tab && !g.dark) return `<div class="build"><nav>${TABS.map(t => `<button data-tab="${t}" class="${ui.tab === t ? 'on' : ''}">${t}</button>`).join('')}<button class="x" data-do="build" aria-label="Close">✕</button></nav><div class="shop">${byTab(ui.tab).map(k => {
@@ -170,7 +172,7 @@ export function drawHud(g: Game, ui: Ui) {
     put('top', `<div class="waves">${WAVES.map((_, i) => `<i class="${i < w - 1 || i === w - 1 && !g.queue.length && i === WAVES.length - 1 ? 'full' : i === w - 1 ? 'half' : ''}"></i>${icon('skull', i < w ? 'on' : '')}`).join('')}</div><p>${w ? `Night ${g.day}. Wave ${w} of ${WAVES.length}.` : `Night ${g.day}. ${total} zombies in ${Math.ceil(g.next)}s.`}</p>`);
   } else {
     const all = g.hour >= DAY - 0.01, wait = g.working && !g.running && !all, busy = g.busying ? '<button data-do="busy" title="Stop finding them work">Stop</button>' : g.hasChores ? '<button class="busy" data-do="busy" title="They mend wrecks, then clear trees and rocks. It uses up the day.">Keep them busy<small>Clears trees, uses the day</small></button>' : '';
-    put('top', `<div class="day">${icon('sun')}<span class="track"><i style="width:${pct(g.hour / DAY)}"></i><b>Day ${g.day}<small>${g.running ? 'Working…' : g.hoursLeft < 0.09 ? 'Getting dark' : `${hours(g.hoursLeft)} left`}</small></b><u style="left:${pct(g.hour / DAY)}">${icon('clock')}</u>${g.guard.filter(c => c.job).map(c => `<u class="ends" title="${PEOPLE[c.id].name}" style="left:${pct((g.hour + g.hoursOf(c)) / DAY)}">${face(c.id)}</u>`).join('')}</span>${icon('moon')}</div><div class="tonight"><button class="scout${g.omen ? ' odd' : ''}" data-do="tonight" title="See what is coming tonight, and who is good against it">${icon('skull')}<b>${isBossNight(g.day) ? `${g.chapter.boss} and ${g.horde().total - 1}` : g.horde().total}</b><span>${g.omen ? OMENS[g.omen].name : `from the ${g.sides[0].map(s => EDGE[s]).join(' and ')}`}</span><i>▶</i></button>${g.canSleep ? ui.risk && ui.risk !== 'Safe' ? `<button class="risk ${ui.risk.toLowerCase()}${ui.why ? ' on' : ''}" data-do="why" title="Why?">${ui.risk}<i>?</i></button>` : `<span class="risk ${ui.risk?.toLowerCase() ?? ''}" title="How tonight would go if it started now">${ui.risk ?? 'Checking…'}</span>` : ''}</div>${ui.why && g.canSleep ? `<p class="reason">${whyText(g, ui.why)}</p>` : ''}`);
+    put('top', `<div class="day">${icon('sun')}<span class="track"><i style="width:${pct(g.hour / DAY)}"></i><b>Day ${g.day}<small>${g.running ? 'Working…' : g.hoursLeft < 0.09 ? 'Getting dark' : `${hours(g.hoursLeft)} left`}</small></b><u class="now" style="left:${pct(g.hour / DAY)}"></u>${g.guard.filter(c => c.job).map(c => `<u class="ends" title="${PEOPLE[c.id].name}" style="left:${pct((g.hour + g.hoursOf(c)) / DAY)}">${face(c.id)}</u>`).join('')}</span>${icon('moon')}</div><div class="tonight"><button class="scout${g.omen ? ' odd' : ''}" data-do="tonight" title="See what is coming tonight, and who is good against it">${icon('skull')}<b>${isBossNight(g.day) ? `${g.chapter.boss} and ${g.horde().total - 1}` : g.horde().total}</b><span>${g.omen ? OMENS[g.omen].name : `from the ${g.sides[0].map(s => EDGE[s]).join(' and ')}`}</span><i>▶</i></button>${g.canSleep ? ui.risk && ui.risk !== 'Safe' ? `<button class="risk ${ui.risk.toLowerCase()}${ui.why ? ' on' : ''}" data-do="why" title="Why?">${ui.risk}<i>?</i></button>` : `<span class="risk ${ui.risk?.toLowerCase() ?? ''}" title="How tonight would go if it started now">${ui.risk ?? 'Checking…'}</span>` : ''}</div>${ui.why && g.canSleep ? `<p class="reason">${whyText(g, ui.why)}</p>` : ''}`);
     next = `${busy}${wait ? `<button class="go" data-do="pass">${icon('clock')}<span>Let time pass<small>Until somebody is free</small></span></button>` : ''}${g.canSleep ? `<button class="go dusk" data-do="night">${icon('moon')}<span>Start night${g.free.length && g.hoursLeft > 0.4 ? `<small>${g.free.length} ${g.free.length > 1 ? 'people' : 'person'} still free</small>` : ''}</span></button>` : ''}`;
   }
   put('corner', `${g.dark ? '' : `<button data-do="weapons" title="Weapons">${icon('gun')}<small>Weapons</small></button>`}${g.dark ? `<button data-do="hold" class="${ui.paused ? 'on' : ''}" title="Pause">${ui.paused ? '▶' : '❚❚'}</button>${[1, 2, 4].filter(n => n === ui.speed).map(n => `<button data-speed="${n === 4 ? 1 : n * 2}" title="Speed">${n}×</button>`).join('')}` : ''}<button data-do="menu" title="Menu">${icon('menu')}<small>Menu</small></button>`);
@@ -305,8 +307,12 @@ function rewardPic(m: Mission) {
   if (m.kind === 'call') return `<span class="pics">${icon('people')}</span>`;
   return `<span class="pics">${d.weapon ? icon('gun') : ''}${d.gives.length ? [...new Set(d.gives)].map(k => icon(k)).join('') : icon('bag')}</span>`;
 }
-export function missionsHtml(g: Game) {
-  return board('Missions', `<div class="missions">${[...g.missions].sort((a, b) => +!!a.total - +!!b.total).map(m => { const d = MISSIONS[m.kind], night = m.kind === 'overnight', out = night && m.total, tag = out ? 'div' : 'button'; return `<${tag} class="mission${m.total ? ' gone' : ''}${night ? ' night' : ''}" ${out ? '' : `data-mission="${m.id}"`}${m.total && !night ? ' disabled' : ''}><h4>${m.who ? `Rescue ${PEOPLE[m.who].name}` : d.name}</h4><span class="meta">${d.cards[1] ? `${icon('bag')}${d.cards[0]} to ${d.cards[1]}` : ''} ${night ? `${icon('moon')}All night` : `${icon('clock')}${hours(d.hours)}`}</span>${rewardPic(m)}${skulls(m.skulls)}<small>${m.total ? night ? 'Back at dawn' : `Back in ${hours(m.left)}` : m.until === g.day ? 'Today only' : `${m.until - g.day + 1} days left`}</small>${out ? `<button class="hot" data-callback="${m.id}">Call them back</button>` : ''}</${tag}>`; }).join('')}</div>${g.hasRadio ? '' : '<p class="note">A radio mast would let you hear people calling for help, and find more places to go.</p>'}`, true, 'broad');
+/** Why nobody can go right now, in a few words. */
+const noGo = (g: Game, m: Mission, best: Survivor | undefined) => { if (!best) return 'Everyone is busy'; const why = g.missionProblem(m, [best]); return !why ? '' : why.startsWith('They would not') ? 'No time left today' : why.startsWith('You need another bed') ? 'Needs a free bed' : why.startsWith('At least') ? 'Too few people' : why; };
+/** The ones that can be done now come first, with what is running out at the front. */
+export function missionsHtml(g: Game, want?: Item) {
+  const best = g.goer, brings = (m: Mission) => !!want && !m.total && MISSIONS[m.kind].gives.includes(want), rank = (m: Mission) => m.total ? 4 : (noGo(g, m, best) ? 2 : 0) + (brings(m) ? 0 : 1);
+  return board('Missions', `<div class="missions">${[...g.missions].sort((a, b) => rank(a) - rank(b)).map(m => { const no = m.total ? '' : noGo(g, m, best), ch = no || m.total || !best ? 0 : g.chance(m, [best]), d = MISSIONS[m.kind], night = m.kind === 'overnight', out = night && m.total, tag = out ? 'div' : 'button'; return `<${tag} class="mission${m.total ? ' gone' : ''}${night ? ' night' : ''}${no ? ' no' : brings(m) ? ' point' : ''}" ${out ? '' : `data-mission="${m.id}"`}${m.total && !night ? ' disabled' : ''}><h4>${m.who ? `Rescue ${PEOPLE[m.who].name}` : d.name}</h4><span class="meta">${d.cards[1] ? `${icon('bag')}${d.cards[0]} to ${d.cards[1]}` : ''} ${night ? `${icon('moon')}All night` : `${icon('clock')}${hours(d.hours)}`}</span>${rewardPic(m)}<span class="danger">${skulls(m.skulls)}${best && ch ? `<em class="odds ${ch > 0.6 ? 'good' : ch > 0.35 ? '' : 'bad'}" title="Chance of success if ${PEOPLE[best.id].name} goes">${Math.round(ch * 100)}%</em>` : ''}</span><small${no ? ' class="no"' : ''}>${no ? no : `${m.total ? night ? 'Back at dawn' : `Back in ${hours(m.left)}` : m.until === g.day ? 'Today only' : `${m.until - g.day + 1} days left`}`}</small>${out ? `<button class="hot" data-callback="${m.id}">Call them back</button>` : ''}</${tag}>`; }).join('')}</div>${g.hasRadio ? '' : '<p class="note">A radio mast would let you hear people calling for help, and find more places to go.</p>'}`, true, 'broad');
 }
 /** Somebody to pick, with the skill that matters for the job. */
 const pickRow = (g: Game, stat: 'wits' | 'crafting', on: Survivor[]) => `<div class="pick">${[...g.crew].sort((a, b) => +!!g.workProblem(a) - +!!g.workProblem(b) || g.stat(b, stat) - g.stat(a, stat)).map(c => { const why = g.workProblem(c); return `<button data-pick="${c.id}" class="${on.includes(c) ? 'on' : ''}"${why ? ` disabled title="${why}"` : ''}>${face(c.id)}<b>${g.stat(c, stat)}</b><small>${PEOPLE[c.id].name}</small></button>`; }).join('')}</div>`;

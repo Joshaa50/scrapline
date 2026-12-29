@@ -366,7 +366,7 @@ footer{left:calc(104px + var(--l));right:calc(104px + var(--r))}.night footer{ri
 .armoury>.parch{position:sticky;top:0}.racks button .gun{width:100%;height:64px;object-fit:contain}
 @media(max-height:480px){.armoury .tale{display:block;font-size:11.5px;line-height:1.2;margin:0}.racks button .gun{height:52px}.armoury>.parch>.note{display:none}.armoury>.parch>.gun{height:50px!important}}
 .arm small{display:block;margin:-3px 0 3px;font-weight:800;opacity:.8}
-@media(max-height:480px){.foes .weak small{font-size:10px;letter-spacing:-.2px}}
+@media(max-height:480px){.foes .weak small{font-size:11px;letter-spacing:-.3px}}
 @media(max-height:360px){.armoury>.parch>.gun{display:none}}
 
 /* ---- easier to find your way */
@@ -389,3 +389,21 @@ button[aria-disabled=true]:not(.item){filter:saturate(.35) brightness(.85)}
 @media(max-height:480px){.card>.gt{width:42px;height:24px;left:-4px;top:-8px;border-bottom-width:4px}.card .lv{bottom:16px}.roster .gt{width:38px;height:22px;border-bottom-width:4px}.weak .gt{width:40px;height:23px;border-bottom-width:4px}}
 .racks h4 .gt{position:static;left:auto;right:auto;top:auto;border-radius:6px}.racks h4{display:flex;align-items:center}
 #crew .card>.power{top:auto;bottom:18px;right:-6px}
+/* ---- found by testing every screen with a finger */
+.day .track>b{z-index:2;padding-left:0}.track u.now{z-index:1;width:5px;height:calc(100% + 9px);border-radius:4px;background:#fff;border:2px solid var(--line);box-shadow:0 2px 4px #0007}
+#goal div.aim{cursor:default}
+#toasts{z-index:4}
+.roster img{justify-self:end}.roster .gt{top:4px;left:4px}.roster .lv{right:auto;left:6px;top:33px}
+.foes p,.tips p,.aim p,.parch p{text-wrap:pretty}.weak small{font-size:11px}
+@media(max-height:480px){.roster .lv{top:28px;left:5px;min-width:18px;height:18px;line-height:16px;font-size:11px}}
+@media(max-height:480px) and (max-width:760px){.roster .gt{width:33px;height:20px;left:2px;top:3px}.roster .lv{top:25px;left:4px}.roster img{height:40px;max-width:44px}}
+.danger{display:flex;gap:7px;align-items:center;justify-content:center;min-height:22px}.odds{padding:4px 7px 2px;border-radius:9px;border:2px solid var(--line);background:#e08a1c;color:#fff;font:400 13px/1 var(--head);font-style:normal;text-shadow:0 1px 1px #0008}.odds.good{background:#3f9a1c}.odds.bad{background:#c4402c}
+.mission.no{background:linear-gradient(#e6d6bc,#c4ab84)}.mission.no .pics,.mission.no .meta,.mission.no .skulls{opacity:.6}.mission small.no{color:#a02c1c;font-weight:900}
+.mission.point{outline:4px solid #ffe45a;outline-offset:-1px}
+@media(max-height:480px){#toasts{top:92px}.night #toasts{top:auto;bottom:calc(104px + env(safe-area-inset-bottom));width:min(400px,50vw)}}
+@media(max-width:560px){.night #toasts{bottom:auto}}
+#crew .card>.power{right:-11px;bottom:15px}
+@media(max-height:480px){.next.shy{display:none}}
+.danger .skulls{display:flex;flex-wrap:nowrap;gap:1px}.danger{gap:5px}
+@media(max-height:480px){#br .next{translate:0 -10px}.danger:has(.odds) .skulls svg{width:15px;height:15px}.odds{font-size:12px;padding:3px 5px 1px}}
+@media(max-height:480px) and (max-width:760px){.roster img{height:46px;object-position:top}.roster .lv{top:24px}}

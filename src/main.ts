@@ -1,5 +1,5 @@
 import { BUILDINGS, TABS, ZOMBIES, byTab, isBossNight, isLine, isQuick } from './sim/data.ts';
-import type { Kind, Mood, Perk, Tab, Toss } from './sim/data.ts';
+import type { Item, Kind, Mood, Perk, Tab, Toss } from './sim/data.ts';
 import { packSave, readSave } from './sim/backup.ts';
 import { Editor } from './sim/edit.ts';
 import { Forecast, outlook } from './sim/forecast.ts';
@@ -13,7 +13,7 @@ import { dress } from './textures.ts';
 import { View } from './view/view.ts';
 import type { BuildCursor } from './view/view.ts';
 import { hearing, music, play, pop, startSound, toggleMusic, toggleMute } from './view/sound.ts';
-import { backupHtml, banner, below, clearHtml, doorHtml, drawEdit, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, suppliesHtml, survivorHtml, teamHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
+import { backupHtml, banner, below, clearHtml, doorHtml, drawEdit, drawHud, freshHtml, gain, giftHtml, guideHtml, helpHtml, hush, missionHtml, missionsHtml, modal, morningHtml, pauseHtml, reportHtml, restoreHtml, resultHtml, setPictures, shout, suppliesHtml, survivorHtml, teamHtml, titleHtml, toast, tonightHtml, weaponsHtml, workHtml } from './hud.ts';
 import type { Work } from './hud.ts';
 import { nextStep } from './sim/next.ts';
 
@@ -23,7 +23,7 @@ const view = new View(canvas);
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
 /** Every page that can cover the base. */
-type Page = { at: 'title' | 'pause' | 'missions' | 'tonight' | 'supplies' } | { at: 'guide'; back: Page | null } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor; back?: 'tonight' | 'team' } | { at: 'team'; sel: Survivor | null } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
+type Page = { at: 'title' | 'pause' | 'tonight' | 'supplies' } | { at: 'missions'; want?: Item } | { at: 'guide'; back: Page | null } | { at: 'help'; back: 'title' | 'pause' } | { at: 'fresh'; back: boolean } | { at: 'backup'; text: string } | { at: 'restore'; back: boolean; found: SaveData | null } | { at: 'mission'; m: Mission; who: Survivor[] } | { at: 'person'; c: Survivor; back?: 'tonight' | 'team' } | { at: 'team'; sel: Survivor | null } | { at: 'weapons'; w: Weapon | null; who: Survivor | null } | { at: 'work'; work: Work; who: Survivor | null } | { at: 'clear'; w: Wild; who: Survivor | null };
 let game = new Game(Date.now() % 1e9);
 let page: Page | null = { at: 'title' };
 let tab: Tab | null = null, tool: Kind | null = null, picked: Building | null = null, toss: Toss | null = null;
@@ -110,7 +110,7 @@ function step() {
   idle();
   const see = (x: number, y: number) => Object.assign(view.focus, { x, y, zoom: Math.min(1.15, view.focus.zoom) });
   if (go.to === 'build') { tab = BUILDINGS[go.kind].tab ?? null; point = go.kind; requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.item.point')?.scrollIntoView({ inline: 'center', block: 'nearest' }))); }
-  if (go.to === 'missions') show({ at: 'missions' });
+  if (go.to === 'missions') show({ at: 'missions', want: go.want });
   if (go.to === 'wild') { wild = go.w; see(go.w.x, go.w.y); }
   if (go.to === 'house') { select(go.b); const c = game.center(go.b); see(c.x, c.y); }
   if (go.to === 'level') { game.levelAll(); store(); }
@@ -174,7 +174,7 @@ function act(what: string) {
   if (what === 'hold') paused = !paused;
   if (what === 'call') game.callWave();
   if (what === 'auto') { game.auto = !game.auto; for (const c of game.crew) c.told = false; }
-  if (what === 'night' && game.canSleep) { store(); idle(); paused = false; if (game.day === 1 && game.auto) toast('Auto is on, so your people fight by themselves. Just watch.'); game.startNight(); home(Math.max(1.3, view.focus.zoom)); }
+  if (what === 'night' && game.canSleep) { store(); idle(); hush(); paused = false; if (game.day === 1 && game.auto) toast('Auto is on, so your people fight by themselves. Just watch.'); game.startNight(); home(Math.max(1.3, view.focus.zoom)); }
   if (what === 'build' && !game.dark) { const on = tab; idle(); if (!on) tab = 'Housing'; }
   if (what === 'missions' && !game.dark) { idle(); show({ at: 'missions' }); }
   if (what === 'weapons' && !game.dark) { idle(); show({ at: 'weapons', w: null, who: null }); }
@@ -222,7 +222,7 @@ function pressed(b: HTMLButtonElement, e: MouseEvent) {
   if (d.power) { const c = person(d.power); if (c) game.use(c); }
   if (d.person) { const c = person(d.person); if (c) { const back = page?.at === 'tonight' || page?.at === 'team' ? page.at : page?.at === 'person' ? page.back : undefined; idle(); show({ at: 'person', c, back }); } }
   if (d.team && page?.at === 'team') { const c = person(d.team), s = page.sel; if (c) { if (s && s !== c && game.crew.includes(s) !== game.crew.includes(c) && !s.job && !c.job) { if (game.swap(...(game.crew.includes(s) ? [s, c] : [c, s]) as [Survivor, Survivor])) { toast(`${PEOPLE[(game.crew.includes(c) ? c : s).id].name} is in for today`); page.sel = null; store(); } } else page.sel = s === c ? null : c; } }
-  if (d.mission) { const m = game.missions.find(m => m.id === +d.mission!); if (m) { const best = [...game.free].sort((a, b) => game.stat(b, 'wits') - game.stat(a, 'wits'))[0]; show({ at: 'mission', m, who: best ? [best] : [] }); } }
+  if (d.mission) { const m = game.missions.find(m => m.id === +d.mission!); if (m) { const best = game.goer; show({ at: 'mission', m, who: best ? [best] : [] }); } }
   if (d.weapon && page?.at === 'weapons') page.w = game.weapons.find(w => w.id === +d.weapon!) ?? null;
   if (d.pick) {
     const c = person(d.pick);
@@ -520,7 +520,7 @@ function pages(): [string, string] | null {
   if (p.at === 'tonight') return [tonightHtml(game), ''];
   if (p.at === 'supplies') return [suppliesHtml(game), ''];
   if (p.at === 'team') return [teamHtml(game, p.sel), ''];
-  if (p.at === 'missions') return [missionsHtml(game), ''];
+  if (p.at === 'missions') return [missionsHtml(game, p.want), ''];
   if (p.at === 'mission') return [missionHtml(game, p.m, p.who), ''];
   if (p.at === 'person') return [survivorHtml(game, p.c), ''];
   if (p.at === 'weapons') return [weaponsHtml(game, p.w, p.who), ''];
