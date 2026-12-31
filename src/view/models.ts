@@ -27,8 +27,18 @@ function ink(s: THREE.WebGLProgramParametersWithUniforms) {
     totalEmissiveRadiance+=diffuseColor.rgb*edge*mix(vec3(.5,.46,.38),vec3(.3,.42,.75),uNight)+diffuseColor.rgb*max(vLit,0.)*(.12+uNight*1.5);`);
 }
 export const material = paint();
+/** The time, for everything that moves in the wind. */
+export const sway = { value: 0 };
 /** Trees have their own, so the seasons can tint them. */
 export const foliage = paint();
+foliage.onBeforeCompile = s => {
+  ink(s); s.uniforms.uTime = sway;
+  s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('vLit=lit;', `vLit=lit;
+    #ifdef USE_INSTANCING
+      float gust=sin(uTime*1.3+instanceMatrix[3].x*.45+instanceMatrix[3].z*.3)+.4*sin(uTime*3.1+instanceMatrix[3].x*1.7);
+      transformed.xz+=gust*.035*max(position.y-.15,0.);
+    #endif`);
+};
 /** The same paint, scorched: for buildings that are badly hurt, and those about to fall. */
 export const scorched = [material, paint(), paint()];
 scorched[1].color.setHex(0xc4b2a4); scorched[2].color.setHex(0x8f796b);
@@ -287,7 +297,7 @@ export const propGeo = (k: string) => geo('p:' + k, PROP_PARTS[k], ['tuft', 'dai
 
 // ---------------------------------------------------------------- people
 
-export interface Actor { root: THREE.Group; legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh; held: THREE.Mesh; mat: THREE.MeshStandardMaterial; step: number; x: number; y: number; /** A boss, which goes out with a bang. */ big?: boolean; /** The kick from the last shot, dying away. */ kick?: number; /** Where a run between roofs began. */ from?: { x: number; y: number; h: number } }
+export interface Actor { root: THREE.Group; legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh; held: THREE.Mesh; mat: THREE.MeshStandardMaterial; step: number; x: number; y: number; /** A boss, which goes out with a bang. */ big?: boolean; /** The kick from the last shot, dying away. */ kick?: number; /** Where a run between roofs began. */ from?: { x: number; y: number; h: number }; /** Its size at rest, and how hard it was just hit. */ size?: number; hit?: number; /** A walk round the base by day, and a hop from one place to another. */ walk?: { x: number; y: number; tx: number; ty: number; wait: number; dir: number }; mode?: string; hop?: { x: number; y: number; h: number; k: number }; turn?: number }
 type Style = 'short' | 'bald' | 'bun' | 'mohawk' | 'long' | 'postcap' | 'beanie' | 'hardhat' | 'chef' | 'curly' | 'veil' | 'paperhat';
 interface Look { skin: number; top: number; legs: number; hair: number; scale: number; wide: number; style?: Style; pack?: number; apron?: number; beard?: number; glasses?: boolean; eyes?: number }
 

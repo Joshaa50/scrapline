@@ -5,17 +5,17 @@ import { DX, DY, Rng } from '../sim/grid.ts';
 import type { Building, Game, GameEvent, Wild } from '../sim/game.ts';
 import { PEOPLE, ROOFS } from '../sim/crew.ts';
 import type { Class, Survivor, Who } from '../sim/crew.ts';
-import { ROOF, buildingGeo, fit, foliage, geo, SHELL_PARTS, gunGeo, headParts, makeActor, material, night, propGeo, scorched } from './models.ts';
+import { ROOF, buildingGeo, fit, foliage, geo, SHELL_PARTS, gunGeo, headParts, makeActor, material, night, propGeo, scorched, sway } from './models.ts';
 import type { Actor } from './models.ts';
 
 /** What is about to be placed: one new building, or everything that is being moved. */
 export interface BuildCursor { spots: { kind: Kind; level: number; x: number; y: number }[]; moving: Building[]; ok: boolean }
-interface Built { mesh: THREE.Group; b: Building; head?: THREE.Mesh; scale: number; look: string; /** Counts down through a bounce. */ pop: number; /** How hard it is shaking from a blow. */ jolt: number }
+interface Built { mesh: THREE.Group; b: Building; head?: THREE.Mesh; scale: number; look: string; /** Counts down through a bounce. */ pop: number; /** How hard it is shaking from a blow. */ jolt: number; /** How far it still has to fall into place, from 1 to 0. */ drop?: number }
 const V = new THREE.Vector3(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), COL = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 /** The camera looks along the diagonal, so the grid shows as diamonds. */
 const CAMERA = new THREE.Vector3(10, 18, 10), MID = SIZE / 2;
-const MAX_BITS = 400, MAX_BARS = 600;
+const MAX_BITS = 400, MAX_BARS = 600, MAX_HAZE = 260;
 /** One look per season: ground tint, a glow that whitens it, and the trees. */
 const SEASONS = [
   { ground: 0xffffff, glow: 0x000000, tree: 0xffffff }, { ground: 0xfff2a8, glow: 0x0a0a00, tree: 0xf0ff98 }, { ground: 0xffc890, glow: 0x2a1604, tree: 0xffb850 },
@@ -58,6 +58,19 @@ function glowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!, f = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   f.addColorStop(0, '#fff'); f.addColorStop(0.25, '#ffffffc0'); f.addColorStop(0.6, '#ffffff38'); f.addColorStop(1, '#fff0'); g.fillStyle = f; g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
+}
+/** A round lump of smoke, solid in the middle and soft at the edge. */
+function puffTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!, r = new Rng(8);
+  const lump = (x: number, y: number, s: number, a: string) => { const f = g.createRadialGradient(x, y, 0, x, y, s); f.addColorStop(0, `#ffffff${a}`); f.addColorStop(0.55, `#ffffff${a}`); f.addColorStop(1, '#fff0'); g.fillStyle = f; g.fillRect(0, 0, 64, 64); };
+  lump(32, 32, 20, 'b0'); for (let i = 0; i < 9; i++) { const a = i * 0.7 + r.range(0, 0.4); lump(32 + Math.cos(a) * 14, 32 + Math.sin(a) * 14, r.range(9, 15), '70'); }
+  return new THREE.CanvasTexture(c);
+}
+/** Lamplight on the ground: even in the middle, and gone by the edge. */
+function poolTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!, f = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, v] of [[0, 255], [0.35, 205], [0.65, 110], [0.85, 36], [1, 0]]) f.addColorStop(at, `rgb(${v},${v},${v})`);
+  g.fillStyle = f; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
 }
 function asGround(c: HTMLCanvasElement, size: number) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
@@ -102,6 +115,11 @@ export class View {
   private slugs: Slug[] = [];
   private bullets: THREE.InstancedMesh;
   private balls: THREE.InstancedMesh;
+  /** Smoke and dust: soft puffs that swell and thin out, each with a fade of its own. */
+  private haze: THREE.InstancedMesh;
+  private fade = new THREE.InstancedBufferAttribute(new Float32Array(MAX_HAZE), 1);
+  private wisps: { x: number; h: number; y: number; vx: number; vh: number; vy: number; life: number; max: number; s: number; grow: number; a: number; c: number }[] = [];
+  private shades: THREE.Mesh[] = [];
   /** A dark edge, so they show up on pale ground. */
   private bulletRims: THREE.InstancedMesh;
   private ballRims: THREE.InstancedMesh;
@@ -112,12 +130,13 @@ export class View {
   private pools: THREE.Mesh[] = [];
   private spots!: THREE.InstancedMesh;
   private soft!: THREE.Texture;
+  private pool = poolTexture();
   private kerb: THREE.Mesh[] = [];
   private grass!: THREE.InstancedMesh;
   private show = 0;
   private fall!: THREE.InstancedMesh;
   private zombies = new Map<number, Actor>();
-  private dying: { a: Actor; t: number }[] = [];
+  private dying: { a: Actor; t: number; vx: number; vy: number; up: number; h: number; turn: number; down: boolean }[] = [];
   private ghosts: THREE.Mesh[] = [];
   private ghostLook = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, vertexColors: true });
   private ring: THREE.Mesh;
@@ -166,6 +185,14 @@ export class View {
     this.balls = inst(new THREE.SphereGeometry(0.5, 8, 6), solid(), 300);
     this.bulletRims = rim(this.bullets); this.ballRims = rim(this.balls);
     this.sparks = shine(720); this.tracers = inst(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 700);
+    const mist = new THREE.MeshBasicMaterial({ map: puffTexture(), transparent: true, depthWrite: false, fog: false });
+    mist.onBeforeCompile = s => {
+      s.vertexShader = 'attribute float fade;varying float vFade;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade=fade;');
+      s.fragmentShader = 'varying float vFade;\n' + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a*=vFade;');
+    };
+    this.haze = inst(new THREE.PlaneGeometry(1, 1), mist, MAX_HAZE); this.haze.renderOrder = 5; this.haze.geometry.setAttribute('fade', this.fade.setUsage(THREE.DynamicDrawUsage));
+    // Shadows of clouds, which slide over the ground by day.
+    for (let i = 0; i < 5; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: mist.map, color: 0x1c3a4a, transparent: true, depthWrite: false, fog: false })); this.scene.add(m); this.shades.push(m); }
     this.bars = inst(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), MAX_BARS);
     this.bars.renderOrder = 9;
     const disc = new THREE.RingGeometry(0.27, 0.38, 28);
@@ -197,9 +224,21 @@ export class View {
   /** Jumps straight to a chapter's look, for loading a game. */
   settle(night: number) { const s = SEASONS[chapterOf(night) - 1]; for (const m of [this.ground, this.lawn]) { m.color.setHex(s.ground); m.emissive.setHex(s.glow); } foliage.color.setHex(s.tree); }
 
+  /** Starts sharp, and steps down when the device can't keep up. A step that doesn't help is taken back, since the slowness has some other cause. */
+  private quality = { scale: 1, slow: 0, n: 0, ms: 0, before: 0, fixed: false };
+  private pace(now = performance.now()) {
+    const q = this.quality, ms = now - q.slow; q.slow = now; if (q.fixed || ms > 200) return;
+    q.ms += ms; if (++q.n < 120) return;
+    const mean = q.ms / q.n; q.ms = q.n = 0;
+    if (q.before && mean > q.before * 0.92) { q.scale = Math.min(1, q.scale / 0.8); q.fixed = true; this.resize(); return; }
+    q.before = 0; if (mean < 21) return;
+    if (q.scale < 0.7) { q.fixed = true; return; }
+    q.before = mean; q.scale *= 0.8; this.resize();
+  }
+
   resize() {
     const w = innerWidth, h = innerHeight;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Math.min(w, h) < 500 ? 2 : 1.6));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Math.min(w, h) < 500 ? 2 : 1.6) * this.quality.scale);
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 50 : 36;
@@ -316,15 +355,25 @@ export class View {
       // Anything new, moved, upgraded or rebuilt gives a bounce, one after another when there are many.
       if (!fresh && !down && had?.look.replace(/,[^,]*$/, '') !== look.replace(/,[^,]*$/, '')) o.pop = 1 + Math.min(n++ * 0.06, 1.5);
       if (isGun(b.kind) && b.kind !== 'arc' && !down && b.level > 0) { o.head = new THREE.Mesh(geo(`head${b.kind}${b.level}`, headParts(b.kind, b.level)), material); o.head.castShadow = true; o.head.scale.set(wide, tall, wide); mesh.add(o.head); }
+      const was = had?.look.split(','), solid = !fresh && !down;
+      if (solid && (!was || +was[0] !== b.x || +was[1] !== b.y)) o.drop = 1;
+      if (solid && was && +was[2] < b.level) this.finish(p.x, p.y, size, isLine(b.kind));
       this.campRoot.add(mesh);
       this.built.set(b.id, o);
     }
   }
 
+  /** The moment something is built: a flash, a cloud of dust and a shower of bits. */
+  private finish(x: number, y: number, size: number, small: boolean) {
+    this.dust(x, y, size * 0.6, small ? 3 : 14); if (small) return;
+    this.flares.push({ life: 0.3, x, h: 1.3 + size * 0.75, y, s: size * 1.7, c: 0x9a7434 }); this.shake = Math.max(this.shake, 0.08);
+    for (const c of [0xffd23a, 0x4ad0a0, 0xff6a5a, 0xffffff]) this.burst(x, 1.6, y, 8, c, 4.2);
+  }
+
   // ---------------------------------------------------------------- actors
 
   /** Survivors stand on the roofs, hop from one to the next, and hammer away at whatever they are building. */
-  private watch(game: Game, dt: number, hidden: Building[]) {
+  private watch(game: Game, dt: number, hidden: Building[], who: Survivor | null) {
     const used = new Map<number, number>();
     for (const c of game.crew) {
       if (game.away(c) && !c.go) { const a = this.crew.get(c.id); if (a) a.root.visible = false; continue; }
@@ -334,19 +383,45 @@ export class View {
       let a = this.crew.get(c.id);
       if (!a) { a = makeActor(c.id); this.crew.set(c.id, a); this.scene.add(a.root); a.x = m.x + ox; a.y = m.y + oy; a.root.position.y = roof.h; }
       a.held.geometry = gunGeo(game.gun(c).model); a.kick = Math.max(0, (a.kick ?? 0) - dt * (game.classOf(c) === 'sniper' ? 2.2 : 5));
-      let x = m.x + ox, y = m.y + oy, h = roof.h;
+      let x = m.x + ox, y = m.y + oy, h = roof.h, strolling = false;
+      // With nothing to do by day they wander about the base. They go back to their post at dusk, or when picked.
+      if (!game.dark && !busy && !c.go && c !== who && !this.planning) { const w = this.stroll(game, a, b, c, dt); if (w) { x = w.x; y = w.y; h = 0; strolling = true; } } else a.walk = undefined;
+      // Up to a roof, down from it, or off to a job, all with a hop.
+      const mode = c.go ? 'go' : strolling ? 'stroll' : busy ? 'busy' + c.job!.id : 'post' + b.id;
+      if (a.mode !== mode) { if (a.mode && a.mode !== 'go' && mode !== 'go') a.hop = { x: a.x, y: a.y, h: a.root.position.y, k: 0 }; a.mode = mode; }
+      if (a.hop) { const f = a.hop, k = f.k = Math.min(1, f.k + dt / 0.55); x = f.x + (x - f.x) * k; y = f.y + (y - f.y) * k; h = f.h + (h - f.h) * k + Math.sin(k * Math.PI) * 0.8; if (k === 1) a.hop = undefined; }
       if (c.go) {
         const f = a.from ??= { x: a.x, y: a.y, h: a.root.position.y }, k = c.go.k;
         x = f.x + (x - f.x) * k; y = f.y + (y - f.y) * k; h = f.h + (h - f.h) * k + Math.abs(Math.sin(k * Math.PI * Math.max(1, Math.round(c.go.time * 2)))) * 0.6;
       } else a.from = undefined;
       const working = busy && c.job!.how !== 'mission' && !c.go;
-      const face = c.go ? Math.atan2(y - a.y, x - a.x) : working ? Math.PI : game.dark ? c.aim : 0.8 + Math.sin(this.time * 0.35 + n * 2 + b.id) * 0.7;
+      const step = Math.hypot(x - a.x, y - a.y); const face = strolling || a.hop ? step > 0.002 ? a.turn = this.swing(a.turn ?? 0, Math.atan2(y - a.y, x - a.x), dt * 9) : a.turn ?? 0.8 : c.go ? Math.atan2(y - a.y, x - a.x) : working ? Math.PI : game.dark ? c.aim : 0.8 + Math.sin(this.time * 0.35 + n * 2 + b.id) * 0.7;
       this.pose(a, x, y, c.go && x === a.x ? c.aim : face, dt, { aim: game.dark && (!c.go || game.classOf(c) === 'pistol' && c.idle < 0.3), hold: game.classOf(c), work: !!working && game.running });
-      a.root.position.y = h + (c.go || game.dark ? 0 : Math.abs(Math.sin(this.time * 2 + n + b.id)) * 0.03);
+      a.root.position.y = h + (c.go || game.dark ? 0 : strolling ? Math.abs(Math.sin(a.step)) * 0.05 : Math.abs(Math.sin(this.time * 2 + n + b.id)) * 0.03);
       a.root.visible = !hidden.includes(b) && !(busy && c.job!.how === 'mission' && !c.go);
     }
     for (const [id, a] of this.crew) if (!game.crew.some(c => c.id === id)) { this.scene.remove(a.root); this.crew.delete(id); }
   }
+  /** The next place for somebody with time on their hands: along open ground, a cell at a time, with a rest now and then. */
+  private stroll(game: Game, a: Actor, home: Building, c: Survivor, dt: number) {
+    const open = (x: number, y: number) => x >= PLOT.from && y >= PLOT.from && x < PLOT.to && y < PLOT.to && !game.at(x, y) && !game.wildAt(x, y), core = game.center(game.core);
+    if (!a.walk || !open(Math.floor(a.walk.tx), Math.floor(a.walk.ty))) {
+      const s = BUILDINGS[home.kind].size, round: [number, number][] = [];
+      for (let far = 1; far < 5 && !round.length; far++) for (let x = home.x - far; x < home.x + s + far; x++) for (let y = home.y - far; y < home.y + s + far; y++) if (open(x, y)) round.push([x, y]);
+      if (!round.length) return null;
+      const [x, y] = round[Math.floor(Math.random() * round.length)]; a.walk = { x: x + 0.5, y: y + 0.5, tx: x + 0.5, ty: y + 0.5, wait: 1 + Math.random() * 3, dir: Math.floor(Math.random() * 4) };
+    }
+    const w = a.walk, dx = w.tx - w.x, dy = w.ty - w.y, d = Math.hypot(dx, dy), go = dt * 0.95;
+    if (d > go) { w.x += dx / d * go; w.y += dy / d * go; return w; }
+    w.x = w.tx; w.y = w.ty; if ((w.wait -= dt) > 0) return w;
+    // Mostly straight on, turning at corners, and never far from the middle.
+    const x = Math.floor(w.x), y = Math.floor(w.y), ways = [w.dir, w.dir, w.dir, (w.dir + 1) % 4, (w.dir + 3) % 4].filter(k => open(x + DX[k], y + DY[k]) && (Math.hypot(x + DX[k] - core.x, y + DY[k] - core.y) < 8 || Math.hypot(x + DX[k] - core.x, y + DY[k] - core.y) < Math.hypot(x - core.x, y - core.y)));
+    w.dir = ways.length ? ways[Math.floor(Math.random() * ways.length)] : (w.dir + 2) % 4;
+    if (open(x + DX[w.dir], y + DY[w.dir])) { const side = c.id.length % 3 * 0.22 - 0.22; w.tx = x + DX[w.dir] + 0.5 + side; w.ty = y + DY[w.dir] + 0.5 - side; }
+    w.wait = Math.random() < 0.22 ? 1.5 + Math.random() * 3.5 : 0; return w;
+  }
+  /** Turns an angle towards another, the short way round. */
+  private swing(a: number, b: number, k: number) { const d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + d * Math.min(1, k); }
   /** Where someone's head is, to draw over it or click on it. */
   headOf(c: Survivor) { const a = this.crew.get(c.id); return a ? this.project(a.x, a.root.position.y + 0.95, a.y) : { x: -99, y: -99 }; }
 
@@ -362,7 +437,9 @@ export class View {
       const lunge = o.wind ? 0.7 : 0;
       a.armL.rotation.z = 1.25 + lunge + Math.sin(this.time * 2 + a.step) * 0.1;
       a.armR.rotation.z = 1.05 + lunge + Math.cos(this.time * 2.3 + a.step) * 0.1;
-      a.root.rotation.z = lunge ? -0.15 : -0.08;
+      // A hit knocks it back on its heels and squashes it for a moment.
+      a.hit = o.hurt ? 1 : Math.max(0, (a.hit ?? 0) - dt * 7); const k = a.hit, s = a.size ??= a.root.scale.x;
+      a.root.rotation.z = (lunge ? -0.15 : -0.08) + k * 0.24; a.root.scale.set(s * (1 + k * 0.12), s * (1 - k * 0.13), s * (1 + k * 0.12));
     } else {
       a.armL.rotation.z = o.aim ? 1.35 : -swing; a.armL.rotation.y = o.aim ? 0.5 : 0;
       // A pistol is held out in one hand, and everything else in two. The kick throws the barrel up and the body back.
@@ -379,9 +456,35 @@ export class View {
       Object.assign(b, { life: 0.4 + Math.random() * 0.5, x, y: h, z: y, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 1 + Math.random() * 3, s: 0.05 + Math.random() * 0.08, c, g: 11 });
     }
   }
+  /** Smoke and dust. Anything the colour of fire glows instead. */
   private smoke(x: number, h: number, y: number, c: number, s: number) {
+    if (c === 0xff8a3a || c === 0xffa040 || c === 0xff8a2a || c === 0xffd23a) { this.puff(x, h, y, 0.2, 1.5, -0.2, 0.45 + Math.random() * 0.25, s * 5, s * 1.5, 0xffb040, 0xc03408); return; }
+    this.wisp(x, h, y, 0.3 + Math.random() * 0.3, 0.8 + Math.random() * 0.5, -0.3 + Math.random() * 0.2, 0.8 + Math.random() * 0.8, s * 3.2, s * 6, 0.5, c);
+  }
+  private wisp(x: number, h: number, y: number, vx: number, vh: number, vy: number, life: number, s: number, grow: number, a: number, c: number) {
+    if (this.wisps.length < MAX_HAZE) this.wisps.push({ x, h, y, vx, vh, vy, life, max: life, s, grow, a, c });
+  }
+  /** A ring of dust kicked out from under something. */
+  private dust(x: number, y: number, r: number, n: number, c = 0xd8c49a) {
+    for (let i = 0; i < n; i++) { const a = i / n * 6.283 + Math.random() * 0.5, v = 0.9 + Math.random() * 0.9; this.wisp(x + Math.cos(a) * r, 0.2, y + Math.sin(a) * r, Math.cos(a) * v, 0.3 + Math.random() * 0.3, Math.sin(a) * v, 0.45 + Math.random() * 0.35, 0.4 + r * 0.15, 0.9, 0.6, c); }
+  }
+  /** A coloured note that floats up and away. */
+  private note(x: number, h: number, y: number, c: number) {
     const b = this.bit[this.bitN = (this.bitN + 1) % MAX_BITS];
-    Object.assign(b, { life: 0.8 + Math.random() * 0.7, x, y: h, z: y, vx: 0.3 + Math.random() * 0.3, vz: -0.3 + Math.random() * 0.2, vy: 0.9 + Math.random() * 0.5, s, c, g: -0.5 });
+    Object.assign(b, { life: 0.8 + Math.random() * 0.7, x, y: h, z: y, vx: 0.3 + Math.random() * 0.3, vz: -0.3 + Math.random() * 0.2, vy: 0.9 + Math.random() * 0.5, s: 0.13, c, g: -0.5 });
+  }
+  private drawHaze(dt: number) {
+    let n = 0; this.wisps = this.wisps.filter(w => (w.life -= dt) > 0);
+    for (const w of this.wisps) {
+      const k = 1 - w.life / w.max, drag = Math.exp(-dt * 1.6); w.vx *= drag; w.vy *= drag; w.x += w.vx * dt; w.y += w.vy * dt; w.h += w.vh * dt;
+      const s = w.s + w.grow * Math.sqrt(k); this.fade.setX(n, w.a * Math.min(1, k * 8) * (1 - k));
+      this.put(this.haze, n, w.x, w.h, w.y, s, s, 1, w.c, this.camera.quaternion); this.haze.setColorAt(n++, COL.setHex(w.c).lerp(COL2.setHex(0x2c3866), this.dim * 0.5));
+    }
+    this.fade.needsUpdate = true; this.done(this.haze, n);
+    this.shades.forEach((m, i) => {
+      const wide = 13 + i * 2.5, span = SIZE + 40, at = (this.time * 0.55 + i * span / 5 + i * i * 3) % span - 20; m.visible = this.dim < 0.95;
+      m.position.set(at, 0.05 + i * 0.001, (i * 11.3 + 4) % SIZE); m.scale.set(wide, 1, wide * 0.7); (m.material as THREE.MeshBasicMaterial).opacity = 0.2 * (1 - this.dim);
+    });
   }
 
   /** A bullet: a short bright streak that crosses the gap in a moment. */
@@ -478,7 +581,14 @@ export class View {
     for (const [id, m] of this.shells) if (!seen.has(id)) { this.scene.remove(m); this.shells.delete(id); }
   }
 
+  /** Sends a dead zombie flying: back the way it came, or away from the blast that did it. */
+  private fling(a: Actor, x: number, y: number, blast?: { x: number; y: number }) {
+    const back = -a.root.rotation.y + Math.PI, aim = blast ? Math.atan2(y - blast.y, x - blast.x) : back + (Math.random() - 0.5) * 0.7, power = (blast ? 4.2 : 1.9) * (a.big ? 0.3 : 1) * (0.8 + Math.random() * 0.4);
+    return { a, t: 0, vx: Math.cos(aim) * power, vy: Math.sin(aim) * power, up: a.big ? 1.5 : blast ? 6 : 3.4, h: 0, turn: (Math.random() - 0.5) * (blast ? 9 : 3), down: false };
+  }
+
   handle(events: GameEvent[]) {
+    const blasts = events.filter(e => e.t === 'boom');
     for (const e of events) {
       if (e.t === 'shot') this.shot(e);
       if (e.t === 'boom') {
@@ -492,12 +602,12 @@ export class View {
       if (e.t === 'power') { const a = this.crew.get(e.who); this.burst(e.x, (a?.root.position.y ?? 1) + 1, e.y, 26, 0xffe45a, 4); }
       if (e.t === 'boss') { this.shake = 0.5; this.burst(e.x, 0.4, e.y, 40, 0x6b5a45, 6); }
       if (e.t === 'leap') this.burst(e.x, 0.2, e.y, 8, 0xa08a60, 2);
-      if (e.t === 'hit') this.burst(e.x, 0.8, e.y, 3, 0x7d2a22, 2.2);
+      if (e.t === 'hit') this.burst(e.x, 0.8, e.y, 2, 0x8ed04a, 2.4);
       if (e.t === 'die') {
         const a = this.zombies.get(e.id);
-        if (a) { this.zombies.delete(e.id); a.mat.emissiveIntensity = 0; this.dying.push({ a, t: 0 }); }
+        if (a) { this.zombies.delete(e.id); a.mat.emissiveIntensity = 0; this.dying.push(this.fling(a, e.x, e.y, blasts.find(b => Math.hypot(b.x - e.x, b.y - e.y) < b.r + 0.6))); }
         if (a?.big) { this.burst(e.x, 1.5, e.y, 60, 0xffd25a, 7); this.shake = 0.6; }
-        this.burst(e.x, 0.6, e.y, 10, 0x6d2a22, 3);
+        this.burst(e.x, 0.7, e.y, 7, 0x8ed04a, 3.4); this.burst(e.x, 0.6, e.y, 5, 0x5a7a3a, 2.6); this.flares.push({ life: 0.1, x: e.x, h: 0.8, y: e.y, s: 2, c: 0xfff0c0 });
       }
       if (e.t === 'smash') { const o = this.built.get(e.id); if (o) o.jolt = 1; this.burst(e.x, 0.6, e.y, e.dead ? 26 : 4, 0x9a744a, e.dead ? 4 : 2); if (e.dead) this.shake = 0.25; }
       if (e.t === 'levelup') this.flares.push({ life: 0.4, x: e.x, h: 1.2, y: e.y, s: 5, c: 0xffd25a });
@@ -508,21 +618,24 @@ export class View {
   // ---------------------------------------------------------------- frame
 
   render(game: Game, dt: number, cursor: BuildCursor | null, hint: Building | null, picked: Building[], who: Survivor | null = null, aim: { what: Toss; x: number; y: number } | null = null) {
-    this.time += dt;
+    this.time += dt; sway.value = this.time; this.pace();
     this.syncBuildings(game);
 
     const season = SEASONS[chapterOf(game.day) - 1], turn = 1 - Math.exp(-dt * 0.8);
     this.show += ((cursor || this.planning ? 1 : 0) - this.show) * (1 - Math.exp(-dt * 9)); this.lawn.opacity = this.show; for (const e of this.kerb) e.visible = this.show > 0.3;
-    for (const m of [this.ground, this.lawn]) { m.color.lerp(COL.setHex(season.ground), turn); m.emissive.lerp(COL.setHex(season.glow), turn); }
+    // Grass goes blue in the dark, whatever the season.
+    for (const m of [this.ground, this.lawn]) { m.color.lerp(COL.setHex(season.ground).lerp(COL2.setHex(0x86a6d8), this.dim * 0.75), 1 - Math.exp(-dt * 2)); m.emissive.lerp(COL.setHex(season.glow), turn); }
     foliage.color.lerp(COL.setHex(season.tree), turn);
 
     // Warm by day, blue by night, easing between the two.
-    this.dim += ((game.dark ? 1 : 0) - this.dim) * (1 - Math.exp(-dt * 1.6));
-    const dusk = this.dim; this.red += ((game.dark && game.omen === 'moon' ? 1 : 0) - this.red) * (1 - Math.exp(-dt * 1.6));
+    this.dim += ((game.dark ? 1 : 0) - this.dim) * (1 - Math.exp(-dt * 1.1));
+    const dusk = this.dim, glow = (1 - Math.abs(dusk * 2 - 1)) ** 1.5; this.red += ((game.dark && game.omen === 'moon' ? 1 : 0) - this.red) * (1 - Math.exp(-dt * 1.6));
     const mix = (a: number, b: number) => COL.setHex(a).lerp(new THREE.Color(b), dusk);
     this.sun.color.copy(mix(0xffeccc, 0xa4bcff)); this.sun.intensity = 3.1 - dusk * 1.5; night.value = dusk;
     this.sky.color.copy(mix(0xdcecff, 0x8098f0)); this.sky.groundColor.copy(mix(0xb0a8a0, 0x3a4a8a)); this.sky.intensity = 1.75 + dusk * 0.6;
     (this.scene.fog as THREE.Fog).color.copy(mix(0xa8d49a, 0x16294a)); this.scene.background = (this.scene.fog as THREE.Fog).color;
+    // The sun goes down orange and comes up pink.
+    if (glow > 0.01) { this.sun.color.lerp(COL.setHex(game.dark ? 0xff8a3c : 0xff9a7a), glow * 0.85); this.sky.color.lerp(COL.setHex(0xffb0a0), glow * 0.45); (this.scene.fog as THREE.Fog).color.lerp(COL.setHex(0xe89a6a), glow * 0.5); }
     // A red moon colours everything.
     if (this.red > 0.01) { const r = this.red * 0.6; this.sun.color.lerp(COL.setHex(0xff5a9a), r); this.sky.color.lerp(COL.setHex(0xc050c8), r); this.sky.groundColor.lerp(COL.setHex(0x5a2a6a), r); (this.scene.fog as THREE.Fog).color.lerp(COL.setHex(0x4a1626), r); }
     this.torch.intensity = dusk * 24; this.fire.intensity = 6 + dusk * 14 + Math.sin(this.time * 9) * 1.5;
@@ -534,7 +647,7 @@ export class View {
     V.set(near ? near.x : mast.x + Math.cos(this.time * 0.4) * 12, 0, near ? near.y : mast.y + Math.sin(this.time * 0.4) * 12);
     this.fire.position.set(mast.x, 3, mast.y); this.torch.position.set(mast.x + 0.7, 5, mast.y - 0.7); this.torch.target.position.lerp(V, 1 - Math.exp(-dt * 2.5));
 
-    this.watch(game, dt, cursor?.moving ?? []);
+    this.watch(game, dt, cursor?.moving ?? [], who);
     const seen = new Set<number>();
     for (const z of game.zombies) {
       seen.add(z.id);
@@ -550,9 +663,16 @@ export class View {
     }
     for (const [id, a] of this.zombies) if (!seen.has(id)) { this.scene.remove(a.root); this.zombies.delete(id); }
     this.dying = this.dying.filter(d => {
-      d.t += dt;
-      d.a.root.rotation.z = Math.min(Math.PI / 2, d.t * 6); d.a.root.position.y = d.t < 1.4 ? 0.12 : 0.12 - (d.t - 1.4) * 0.5;
-      if (d.t > 2.4) { this.scene.remove(d.a.root); return false; }
+      d.t += dt; const m = d.a.root;
+      if (!d.down) {
+        d.up -= dt * 15; d.h += d.up * dt; m.rotation.y += d.turn * dt;
+        // It bounces once, then stays put.
+        if (d.h < 0) { d.h = 0; if (d.up < -2.6) { d.up *= -0.35; d.vx *= 0.45; d.vy *= 0.45; } else { d.up = d.vx = d.vy = 0; d.down = true; } this.dust(m.position.x, m.position.z, 0.25, d.a.big ? 9 : 4, 0xb8a888); }
+        m.position.x += d.vx * dt; m.position.z += d.vy * dt;
+      }
+      m.rotation.z = Math.min(Math.PI / 2, d.t * 5.5); m.position.y = 0.14 + d.h - Math.max(0, d.t - 1.5) * 0.5;
+      const flop = Math.sin(d.t * 16) * Math.max(0, 0.7 - d.t); d.a.armL.rotation.z = 2.4 + flop; d.a.armR.rotation.z = 2 - flop; d.a.legL.rotation.z = flop; d.a.legR.rotation.z = -flop;
+      if (d.t > 2.4) { this.dust(m.position.x, m.position.z, 0.2, 3, 0xa8b898); this.scene.remove(m); return false; }
       return true;
     });
     this.scars = this.scars.filter(s => { s.t -= dt; (s.m.material as THREE.MeshBasicMaterial).opacity = Math.min(0.8, s.t * 0.25); if (s.t > 0) return true; this.scene.remove(s.m); (s.m.material as THREE.Material).dispose(); return false; });
@@ -563,13 +683,14 @@ export class View {
       this.scene.remove(b.m); (b.m.material as THREE.Material).dispose(); return false;
     });
 
-    this.drawLamps(game); this.drawBeams(game, dt); this.drawShells(game, dt); this.drawJets(dt); this.drawBits(dt); this.drawShots(dt); this.drawBars(game);
+    this.drawLamps(game); this.drawBeams(game, dt); this.drawShells(game, dt); this.drawJets(dt); this.drawBits(dt); this.drawHaze(dt); this.drawShots(dt); this.drawBars(game);
     for (const o of this.built.values()) {
       const b = o.b, s = BUILDINGS[b.kind].size;
       if (o.head) o.head.rotation.y = -b.aim;
       o.pop = Math.max(0, o.pop - dt * 2.6); o.jolt = Math.max(0, o.jolt - dt * 4);
       const p = Math.min(1, o.pop), hop = p < 1 ? Math.sin((1 - p) * 11) * p * 0.3 : 0, c = game.center(b);
       o.mesh.scale.set(o.scale * (1 - hop * 0.45), o.scale * (1 + hop) * (b.doing && game.running ? 0.97 + Math.sin(this.time * 7 + b.id) * 0.03 : 1), o.scale * (1 - hop * 0.45));
+      if (o.drop) { o.drop = Math.max(0, o.drop - dt * 6); o.mesh.position.y = o.drop ** 2 * 1.1; if (!o.drop) this.dust(c.x, c.y, s * 0.5, isLine(b.kind) ? 2 : 8); }
       o.mesh.position.x = c.x + Math.sin(this.time * 70) * o.jolt * 0.06;
       if (b.hp > 0) {
         const left = b.hp / maxHp(b.kind, b.level), look = scorched[left < 0.33 ? 2 : left < 0.66 ? 1 : 0];
@@ -579,6 +700,8 @@ export class View {
       if (b.doing && game.running && Math.random() < dt * 9) this.burst(b.x + Math.random() * s, 1, b.y + Math.random() * s, 1, 0xffd25a, 1.5);
     }
     for (const { w, at } of this.wild.values()) if (w.total && game.running) this.plantWild(w, at, Math.sin(this.time * 16) * 0.05);
+    // The stove is always on.
+    if (Math.random() < dt * 2.2) this.wisp(mast.x - 0.5, 2.7, mast.y - 0.5, 0.25, 0.75, -0.2, 2.6, 0.3, 1, 0.34, 0xf4efe6);
     if (game.dark) for (const b of game.buildings) if (b.kind === 'keg' && b.hp > 0 && Math.random() < dt * 7) this.burst(b.x + 0.46, 0.95, b.y + 0.5, 1, 0xffd25a, 1);
     const coming = game.dark ? game.wave < WAVES.length ? game.sides[game.wave] : [] : game.sides[0];
     this.arrows.forEach((a, i) => { a.visible = coming.includes(i); (a.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 3) * 0.25; });
@@ -647,7 +770,7 @@ export class View {
     this.done(this.bullets, b); this.done(this.balls, r); this.done(this.bulletRims, b); this.done(this.ballRims, r);
     Q.identity(); this.done(this.tracers, n);
     this.flares = this.flares.filter(l => (l.life -= dt) > 0);
-    for (const l of this.flares) { if (f > 430) break; const s = l.s * (0.7 + Math.min(0.5, l.life * 3)); this.put(this.sparks, f++, l.x, l.h, l.y, s, s, 1, l.c, this.camera.quaternion); }
+    for (const l of this.flares) { if (f > 430) break; const s = l.s * (0.7 + Math.min(0.5, l.life * 3)); /* Held up off the ground, which would cut it off in a straight line. */ this.put(this.sparks, f++, l.x, Math.max(l.h, s * 0.32), l.y, s, s, 1, l.c, this.camera.quaternion); }
     this.puffs = this.puffs.filter(p => (p.life -= dt) > 0);
     for (const p of this.puffs) {
       p.x += p.vx * dt; p.h = Math.max(0.15, p.h + p.vh * dt); p.y += p.vy * dt;
@@ -685,18 +808,18 @@ export class View {
 
   private drawBeams(game: Game, dt: number) {
     const lit = game.dark ? game.buildings.filter(b => b.kind === 'flood' && game.works(b)) : [], spots = game.dark ? game.guard.filter(c => c.watch) : [];
-    const more = (list: THREE.Mesh[], n: number, g: () => THREE.BufferGeometry, color: number, opacity: number) => { while (list.length < n) { const m = new THREE.Mesh(g().rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); list.push(m); } };
-    more(this.beams, lit.length, () => new THREE.CircleGeometry(1, 56), 0xcfe4ff, 0.16); more(this.marks, spots.length, () => new THREE.RingGeometry(0.88, 1, 40), 0xffd23a, 0.9);
+    const more = (list: THREE.Mesh[], n: number, g: () => THREE.BufferGeometry, color: number, opacity: number) => { while (list.length < n) { const m = new THREE.Mesh(g().rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, opacity, map: list === this.beams ? this.pool : null, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); list.push(m); } };
+    more(this.beams, lit.length, () => new THREE.CircleGeometry(1, 56), 0xcfe4ff, 0.26); more(this.marks, spots.length, () => new THREE.RingGeometry(0.88, 1, 40), 0xffd23a, 0.9);
     this.beams.forEach((m, i) => { const b = lit[i]; m.visible = !!b; if (b) { m.position.set(b.x + 0.5, 0.055 + i * 0.001, b.y + 0.5); m.scale.setScalar(FLOOD.range); } });
     this.marks.forEach((m, i) => { const w = spots[i]?.watch; m.visible = !!w; if (w) { m.position.set(w.x, 0.09, w.y); m.scale.setScalar(1.1 + Math.sin(this.time * 4) * 0.12); } });
     // Notes float out of a jukebox while it plays.
-    if (game.dark) for (const b of game.buildings) if (b.kind === 'juke' && b.hp > 0 && Math.random() < dt * 5) this.smoke(b.x + 0.2 + Math.random() * 0.6, 1.3, b.y + 0.2 + Math.random() * 0.6, [0xff7ab0, 0xffd23a, 0x6af0c0, 0x8fe8ff][Math.floor(Math.random() * 4)], 0.13);
+    if (game.dark) for (const b of game.buildings) if (b.kind === 'juke' && b.hp > 0 && Math.random() < dt * 5) this.note(b.x + 0.2 + Math.random() * 0.6, 1.3, b.y + 0.2 + Math.random() * 0.6, [0xff7ab0, 0xffd23a, 0x6af0c0, 0x8fe8ff][Math.floor(Math.random() * 4)]);
   }
   private drawLamps(game: Game) {
     const lit = game.zombies.filter(z => z.lamp && z.hp > 0);
     while (this.lamps.length < lit.length) {
       const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), new THREE.MeshBasicMaterial({ color: 0xffb52e, fog: false }));
-      const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.pool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
       this.scene.add(bulb, pool); this.lamps.push({ bulb, pool });
     }
     this.lamps.forEach(({ bulb, pool }, i) => {
@@ -704,25 +827,25 @@ export class View {
       // It turns red, and the light tightens, while everyone is aiming at it.
       const on = game.mark?.z === z, beat = Math.sin(this.time * (on ? 12 : 4));
       bulb.position.set(z.x, 1.75 + beat * 0.05, z.y); bulb.scale.setScalar(1 + beat * 0.12); (bulb.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff5a3a : 0xffb52e);
-      pool.position.set(z.x, 0.05, z.y); pool.scale.setScalar((on ? 0.9 : 1.3) + beat * 0.08);
+      pool.position.set(z.x, 0.05, z.y); pool.scale.setScalar((on ? 1.5 : 2) + beat * 0.08);
       const m = pool.material as THREE.MeshBasicMaterial; m.color.setHex(on ? 0xff4a2e : 0xffb43a); m.opacity = on ? 0.75 : 0.5;
     });
   }
   /** Circles on every place to stand, and light round everyone who is up there. */
   private drawWatch(game: Game, choosing: boolean) {
     let n = 0, p = 0;
-    if (game.dark || choosing) for (const b of game.buildings) {
+    if (choosing) for (const b of game.buildings) {
       if (!ROOFS[b.kind] || !game.works(b)) continue;
       const roof = ROOF[b.kind]!, c = game.center(b), on = game.on(b).length;
-      for (let i = on; i < ROOFS[b.kind]!; i++) this.put(this.spots, n++, c.x + roof.at[i][0], roof.h + 0.25, c.y + roof.at[i][1], 1, 1, 1, choosing ? 0xffd86a : 0xf6e8a8, this.camera.quaternion);
+      for (let i = on; i < ROOFS[b.kind]!; i++) this.put(this.spots, n++, c.x + roof.at[i][0], roof.h + 0.25, c.y + roof.at[i][1], 1, 1, 1, 0xffd86a, this.camera.quaternion);
     }
     this.done(this.spots, n);
     if (game.dark) for (const c of game.guard) {
       let m = this.pools[p];
-      if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 80).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffcf98, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
+      if (!m) { m = this.pools[p] = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc488, map: this.pool, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); this.scene.add(m); }
       p++;
       m.visible = !c.go; m.position.set(c.x, 0.03 + p * 0.0006, c.y); m.scale.setScalar(game.reach(c));
-      (m.material as THREE.MeshBasicMaterial).opacity = this.dim * (0.15 - this.red * 0.08) / (game.crew.length / 2) ** 0.7;
+      (m.material as THREE.MeshBasicMaterial).opacity = this.dim * (0.17 - this.red * 0.08) / (game.crew.length / 2) ** 0.7;
     }
     for (; p < this.pools.length; p++) this.pools[p].visible = false;
   }
@@ -731,7 +854,7 @@ export class View {
     const hidden = cursor?.moving ?? []; let n = 0;
     // What is being placed stands on a bright tile: green where it fits, red where it does not.
     for (const p of cursor?.spots ?? []) { if (n > 100) break; const s = BUILDINGS[p.kind].size; this.put(this.grass, n++, p.x + s / 2, 0.05, p.y + s / 2, s * 0.96, 1, s * 0.96, cursor!.ok ? 0x3aff3a : 0xff3a20); }
-    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.6 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, game.dark ? 0xfff4d0 : 0xe6c890); }
+    for (const b of game.buildings) { if (isLine(b.kind) || hidden.includes(b) || n > 118) continue; const c = game.center(b), s = BUILDINGS[b.kind].size + (b.kind === 'core' ? 1 : BUILDINGS[b.kind].size > 1 ? 0.6 : 0.1); this.put(this.grass, n++, c.x, 0.018 + n * 0.0001, c.y, s, 1, s, game.dark ? 0xd8c4a0 : 0xe6c890); }
     // A dark edge close in round each one, over everybody's paths.
     for (const b of game.buildings) { if (isFlat(b.kind) || isLine(b.kind) || BUILDINGS[b.kind].size < 2 || hidden.includes(b) || n > 236) continue; const c = game.center(b), s = BUILDINGS[b.kind].size * fit(b.kind)[0] * 1.2 + 0.12; this.put(this.grass, n++, c.x, 0.035, c.y, s, 1, s, 0x6e4c30); }
     this.done(this.grass, n);

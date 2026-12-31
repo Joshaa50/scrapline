@@ -407,3 +407,4 @@ button[aria-disabled=true]:not(.item){filter:saturate(.35) brightness(.85)}
 .danger .skulls{display:flex;flex-wrap:nowrap;gap:1px}.danger{gap:5px}
 @media(max-height:480px){#br .next{translate:0 -10px}.danger:has(.odds) .skulls svg{width:15px;height:15px}.odds{font-size:12px;padding:3px 5px 1px}}
 @media(max-height:480px) and (max-width:760px){.roster img{height:46px;object-position:top}.roster .lv{top:24px}}
+#top .scout b,#top .scout svg,#top .scout img{flex:none}
